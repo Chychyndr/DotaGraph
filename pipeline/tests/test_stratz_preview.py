@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from dotagraph_pipeline.stratz_preview import PairCount, StratzNetworkDenied, aggregate_immortal_pairs, fetch_matches, verified_immortal_pairs
+from dotagraph_pipeline.stratz_preview import PairCount, StratzNetworkDenied, aggregate_immortal_pairs, fetch_matches, verified_immortal_pairs, game_version_id
 
 
 def match(match_id=1, patch=190, *, bracket=8, rank=80, radiant_won=True):
@@ -122,3 +122,18 @@ class StratzBulkTests(unittest.TestCase):
             with self.subTest(record=record):
                 with self.assertRaisesRegex(RuntimeError, "checkpoint unchanged"):
                     verified_immortal_pairs([record], 190)
+
+
+class StratzVersionTests(unittest.TestCase):
+    @patch("dotagraph_pipeline.stratz_preview.query_stratz")
+    def test_exact_version_required_and_safe_diagnostic(self, query):
+        query.return_value = {"constants": {"gameVersions": [
+            {"id": 190, "name": "7.42"}, {"id": 191, "name": "7.42a"},
+            {"id": 192, "name": "invalid private response"},
+        ]}}
+        self.assertEqual(game_version_id("7.42a", "test-token"), 191)
+        with self.assertRaises(RuntimeError) as error:
+            game_version_id("7.42b", "test-token")
+        self.assertIn("7.42a", str(error.exception))
+        self.assertNotIn("invalid private response", str(error.exception))
+        self.assertNotIn("test-token", str(error.exception))
