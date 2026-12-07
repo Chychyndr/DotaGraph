@@ -56,7 +56,8 @@ jobs:
           python .manifest/scripts/manifest.py doctor . --latest v1.1.0
           test -f .agents/skills/interface-kit/SKILL.md
           test -f .agents/skills/grill-me/SKILL.md
-          test "$(find .agents/skills -path '*/manifest-*/SKILL.md' -type f | wc -l)" -eq 14
+          test "$(find .agents/skills -path '*/manifest-*/SKILL.md' -type f | wc -l)" -eq 13
+          test -f .agents/skills/dotagraph-anti-ai-design/SKILL.md
           git add -- .manifest .agents/skills
           git diff --cached --check
           git diff --cached --stat
