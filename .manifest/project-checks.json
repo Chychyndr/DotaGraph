@@ -1,0 +1,10 @@
+{
+  "commands": [
+    ["uv", "run", "--locked", "--project", "pipeline", "python", "-m", "unittest", "discover", "-s", "pipeline/tests", "-v"],
+    ["npm", "run", "typecheck"],
+    ["npm", "test"],
+    ["npm", "run", "build"],
+    ["npm", "run", "design:detect"],
+    ["npm", "run", "test:e2e"]
+  ]
+}

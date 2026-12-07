@@ -2,6 +2,8 @@
 
 This file applies to the entire repository unless a deeper AGENTS.md explicitly narrows instructions for a subdirectory.
 
+Read the [shared Manifest index](.manifest/AGENTS.md) once per task, then load only relevant rules and skills. DotaGraph's approved product, data, design, security and human-approval requirements remain authoritative. Use the pinned Manifest installer for managed files; never edit `.manifest/state.json` or managed skills manually.
+
 DotaGraph is an open-source, graph-first Dota 2 matchup knowledge project. It should become a reliable, explainable, current-patch tool that ordinary players can open during a draft while still preserving enough provenance and methodology for advanced users and contributors.
 
 ## Project and documentation naming
@@ -687,89 +689,20 @@ Potentially useful later when the public product has meaningful runtime traffic.
 ### Cloudflare
 No current requirement. Revisit only if an actual CDN/serverless/edge feature requires it.
 
-## Vendored skills
+## Agent skills
 
-Portable project skills live under .agents/skills/.
+Manifest supplies the shared development playbooks. Use the task-specific selection in [.manifest/AGENTS.md](.manifest/AGENTS.md), including UB Mode and Ponytail for code and review, Security Review for provider access and secrets, and Anti-AI Design and Modern Web Guidance for UI work. Keep communication concise without losing test evidence or technical detail. For authored text, preserve exact statistics, provenance, quotes and license text.
 
-Treat them as third-party vendored tooling. Keep original licenses and notices under .agents/skills/_licenses/ and .agents/skills/THIRD_PARTY_NOTICES.md.
+Project-specific additions under .agents/skills/:
+- [dotagraph-anti-ai-design](.agents/skills/dotagraph-anti-ai-design/SKILL.md) for all UI design, implementation and visual review; temporarily copied from a pinned post-release Manifest commit.
+- [interface-kit](.agents/skills/interface-kit/SKILL.md) for UI implementation and review; approved Figma and DESIGN.md take precedence.
+- [grill-me](.agents/skills/grill-me/SKILL.md) for difficult product and methodology decisions, without blocking routine implementation.
 
-Do not silently modify vendored skill text. If project-specific instructions are needed, create a separate local wrapper skill or update this AGENTS.md.
-
-## JuliusBrussee/skills
-
-Upstream:
-https://github.com/JuliusBrussee/skills
-
-Vendored skills:
-- caveman
-- context-canary
-- deslopify
-- grill-me
-- interface-kit
-- junior-to-senior
-- last-20-percent
-- loop-factory
-
-Recommended use:
-
-### interface-kit
-Use for frontend implementation review, accessibility, typography, spatial rhythm, component states, and performance-conscious UI. Figma/DESIGN.md wins on conflicts.
-
-### junior-to-senior
-Use before major architecture/data decisions such as aggregation methodology, source adapters, graph technology changes, backend introduction, auth, or deployment changes.
-
-### loop-factory
-Use when task volume grows enough to justify a formal spec -> implementation -> review workflow.
-
-### last-20-percent
-Use before public milestones to inspect the actual user journey, empty states, first-run behavior, microcopy, and finish quality.
-
-### context-canary
-Use for long agent sessions to detect instruction/context drift and checkpoint rather than continuing with degraded context.
-
-### grill-me
-Use before difficult product/methodology decisions to challenge assumptions before code exists.
-
-### deslopify
-Use for README, release notes, contributor docs, Reddit/launch posts, and other public prose. Never alter factual values, statistics, URLs, or legal text.
-
-### caveman
-Optional for terse agent communication. Do not let it remove necessary technical detail.
-
-## Humanizer
-
-Upstream:
-https://github.com/blader/humanizer
-
-Vendored under .agents/skills/humanizer/.
-
-Use for public-facing prose cleanup where a more natural voice is useful.
-
-There is overlap with deslopify. Usually choose one cleanup pass rather than applying both blindly.
-
-Never let Humanizer rewrite calculated values, sample sizes, patch numbers, source identifiers, URLs, quotes, or license text.
+Keep upstream licenses and notices with retained skills. See [.agents/skills/README.md](.agents/skills/README.md) for inventory and update instructions.
 
 ## Impeccable
 
-Upstream:
-https://github.com/CoeusInstitute/impeccable-ui-skill
-
-Use Impeccable as design-quality tooling, especially to catch generic AI UI patterns.
-
-For Codex, prefer the standalone detector where compatible:
-npx impeccable detect src/
-
-Do not assume Impeccable slash commands are available in Codex unless the installed/current version explicitly supports the current agent harness.
-
-Impeccable is intentionally not fully vendored under .agents/skills because its current upstream distribution includes a large runtime/tooling bundle rather than a small portable Codex skill. Install/use it through its supported package/CLI workflow instead of copying a partial broken runtime.
-
-Good workflow:
-1. Figma/DESIGN.md sets intent.
-2. Codex implements.
-3. Run Impeccable detector.
-4. Fix relevant findings.
-5. Human visually reviews.
-6. Use richer Impeccable workflows only in a supported harness.
+Use the Manifest Impeccable playbook and the existing locked project CLI (`npm run design:detect`) for frontend review. The CLI remains a separate development dependency; do not install another copy or assume unsupported slash commands. Review meaningful findings against the approved design and verify substantial changes in the browser.
 
 ## Browser/testing tools
 
@@ -825,17 +758,3 @@ Protect:
 - provenance;
 - methodology formulas;
 - license text.
-
-## Minimal recommended active skill set
-
-For normal DotaGraph work:
-1. GitHub connector
-2. Figma connector
-3. interface-kit
-4. junior-to-senior for major decisions
-5. last-20-percent before milestones
-6. context-canary for long sessions
-7. deslopify or humanizer for public prose
-8. Impeccable detector for frontend review
-
-Add loop-factory when task volume grows. Use grill-me when a difficult decision needs pressure-testing.
