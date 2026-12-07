@@ -59,6 +59,7 @@ jobs:
           from dotagraph_pipeline.generate_current_bundle import (
               _load_catalog, _load_opendota_hero_map, add_stratz_evidence,
           )
+          from dotagraph_pipeline.config import scope_from_snapshot
           from dotagraph_pipeline.logging_utils import configure_logging
           from dotagraph_pipeline.stratz_preview import StratzNetworkDenied
 
@@ -71,7 +72,7 @@ jobs:
                   data, hero_map, end_epoch=int(end.timestamp()),
                   collected_at=datetime.now(timezone.utc).isoformat(),
                   token=os.environ["STRATZ_API_TOKEN"].strip(),
-                  logger=configure_logging(),
+                  logger=configure_logging(), scope=scope_from_snapshot(data),
               )
           except StratzNetworkDenied as exc:
               if os.environ["GITHUB_EVENT_NAME"] != "pull_request":
