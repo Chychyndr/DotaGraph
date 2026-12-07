@@ -14,6 +14,7 @@ https://www.figma.com/design/rydgq1wV8C0hlVb5n7Ohws/DotaGraph-Design?node-id=1-2
 ## Visual language
 
 - plain dark canvas with no decorative glow or gradient;
+- keep the static `darkreader-lock` meta tag in the document head to preserve the native palette in Dark Reader's dynamic theme mode;
 - graph-first composition;
 - Mona Sans as the primary interface typeface, with the existing system sans-serif stack as fallback;
 - solid panels with restrained borders and small radii;
