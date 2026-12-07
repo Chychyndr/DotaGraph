@@ -151,7 +151,20 @@ def game_version_id(patch: str, token: str) -> int:
                 and type(row.get("id")) is int and row["id"] > 0
             ):
                 return row["id"]
-    raise RuntimeError(f"STRATZ did not resolve game version {patch}.")
+    # Report only validated public patch identifiers, never the API response or token.
+    available = []
+    if isinstance(versions, list):
+        for row in versions:
+            name = row.get("name") if isinstance(row, dict) else None
+            if isinstance(name, str) and re.fullmatch(r"[0-9]+\.[0-9]+[a-z]?", name):
+                available.append(name)
+    recent = sorted(set(available), key=lambda name: (
+        int(name.split(".")[0]), int(re.match(r"[0-9]+", name.split(".")[1]).group()), name
+    ))[-8:]
+    raise RuntimeError(
+        f"STRATZ did not resolve game version {patch}. "
+        f"Recent recognized versions: {', '.join(recent) or 'none'}."
+    )
 
 
 @dataclass
