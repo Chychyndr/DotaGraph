@@ -60,7 +60,7 @@ Implemented in #28 / PR #29:
 
 - add STRATZ compatible detail observations;
 - add manually/provider-compatibly sourced DOTABUFF and Dota2ProTracker evidence where useful;
-- automate current-patch detection/update workflow when a reliable primary signal is chosen.
+- automatically resolve numbered patch boundaries from OpenDota dotaconstants during refresh; investigate a provider-compatible release signal for lettered balance patches.
 
 ## Reviewed explanations
 
