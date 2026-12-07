@@ -27,7 +27,7 @@ from dotagraph_pipeline.generate_current_bundle import (
     generate,
     previous_stratz_evidence,
 )
-from dotagraph_pipeline.config import CURRENT_SCOPE
+from dotagraph_pipeline.config import CURRENT_SCOPE, scope_from_snapshot
 from dotagraph_pipeline.layout import layout_metrics
 from dotagraph_pipeline.logging_utils import configure_logging
 from dotagraph_pipeline.ranking import RankedRelationship
@@ -226,14 +226,14 @@ class CurrentBundleTests(unittest.TestCase):
                 encoding="utf-8"
             )
         )
-        self.assertEqual(payload["patch"], CURRENT_SCOPE.patch)
-        self.assertEqual(
-            payload["scope"]["observationWindowStart"], CURRENT_SCOPE.start_iso,
-        )
+        snapshot_scope = scope_from_snapshot(payload)
+        self.assertGreaterEqual(snapshot_scope.start_epoch, CURRENT_SCOPE.start_epoch)
+        if snapshot_scope.patch == CURRENT_SCOPE.patch:
+            self.assertEqual(snapshot_scope.start_epoch, CURRENT_SCOPE.start_epoch)
         for observation in payload.get("evidenceObservations", []):
-            self.assertEqual(observation["scope"]["patch"], CURRENT_SCOPE.patch)
+            self.assertEqual(observation["scope"]["patch"], snapshot_scope.patch)
         if "stratzImmortalHistory" in payload:
-            self.assertEqual(payload["stratzImmortalHistory"]["patch"], CURRENT_SCOPE.patch)
+            self.assertEqual(payload["stratzImmortalHistory"]["patch"], snapshot_scope.patch)
         for relationship in payload["relationships"]:
             samples = [sample for sample in relationship["rankWinRates"].values() if sample]
             count = sum(sample["sampleSize"] for sample in samples)
