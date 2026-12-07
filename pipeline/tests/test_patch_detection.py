@@ -1,0 +1,56 @@
+from datetime import datetime, timezone
+import unittest
+from unittest.mock import patch
+
+from dotagraph_pipeline.config import CURRENT_SCOPE, resolve_patch_scope, scope_from_snapshot
+from dotagraph_pipeline.generate_current_bundle import _fetch_pair_rows, read_stratz_history
+from dotagraph_pipeline.logging_utils import configure_logging
+
+
+class PatchDetectionTests(unittest.TestCase):
+    now = datetime(2026, 12, 8, tzinfo=timezone.utc)
+    old = {"name": "7.42", "date": "2026-11-18T21:28:07.019Z", "id": 61}
+    new = {"name": "7.43", "date": "2026-12-07T12:00:00.001Z", "id": 62}
+
+    def resolve(self, rows, previous=CURRENT_SCOPE):
+        return resolve_patch_scope(rows, previous=previous, now=self.now)
+
+    def test_same_patch_preserves_boundary(self):
+        self.assertEqual(self.resolve([self.old]), CURRENT_SCOPE)
+
+    def test_new_patch_uses_ceiling_and_preserves_statistical_rules(self):
+        scope = self.resolve([self.new, self.old])
+        self.assertEqual(scope.patch, "7.43")
+        self.assertEqual(scope.start_iso, "2026-12-07T12:00:01Z")
+        self.assertEqual(scope.minimum_sample, 500)
+        self.assertEqual(scope.avg_rank_tier_min, 60)
+        self.assertEqual(scope, scope_from_snapshot({
+            "patch": scope.patch, "scope": {"observationWindowStart": scope.start_iso}
+        }))
+        with patch("dotagraph_pipeline.generate_current_bundle._fetch_range", return_value=[]) as fetch:
+            _fetch_pair_rows(scope.start_epoch + 60, logger=configure_logging(), scope=scope)
+            self.assertEqual(fetch.call_args.args, (scope.start_epoch, scope.start_epoch + 60))
+        self.assertIsNone(read_stratz_history(
+            {"stratzImmortalHistory": {"patch": CURRENT_SCOPE.patch,
+                "start": CURRENT_SCOPE.start_epoch, "endExclusive": scope.start_epoch}},
+            scope.start_epoch + 60, scope=scope,
+        ))
+
+    def test_rejects_bad_metadata(self):
+        for rows in ([], {}, [self.old, self.old],
+                     [dict(self.old, date="2026-11-18T21:28:07")],
+                     [dict(self.old, date="2026-11-19T00:00:00Z")],
+                     [self.old, dict(self.new, date="2027-01-01T00:00:00Z")],
+                     [self.old, dict(self.new, name="7.41")],
+                     [self.old, dict(self.new, id=True)]):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                self.resolve(rows)
+
+    def test_rejects_registry_rollback(self):
+        scope = self.resolve([self.old, self.new])
+        with self.assertRaises(ValueError):
+            self.resolve([self.old], previous=scope)
+
+
+if __name__ == "__main__":
+    unittest.main()
