@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 import unittest
 from unittest.mock import patch
 
-from dotagraph_pipeline.config import CURRENT_SCOPE, resolve_patch_scope, scope_from_snapshot
+from dotagraph_pipeline.config import CURRENT_SCOPE, resolve_patch_scope, resolve_release_scope, scope_from_snapshot
 from dotagraph_pipeline.generate_current_bundle import _fetch_pair_rows, read_stratz_history
 from dotagraph_pipeline.logging_utils import configure_logging
 
@@ -50,6 +50,42 @@ class PatchDetectionTests(unittest.TestCase):
         scope = self.resolve([self.old, self.new])
         with self.assertRaises(ValueError):
             self.resolve([self.old], previous=scope)
+
+
+    def test_letter_patch_uses_conservative_release_day_boundary(self):
+        official = {"success": True, "patches": [
+            {"patch_number": "7.42", "patch_timestamp": 1794988800},
+            {"patch_number": "7.42a", "patch_timestamp": 1795507200},
+        ]}
+        scope = resolve_release_scope([self.old], official, previous=CURRENT_SCOPE, now=self.now)
+        self.assertEqual(scope.patch, "7.42a")
+        self.assertEqual(scope.start_epoch, 1795593600)
+        self.assertEqual(scope, resolve_release_scope(
+            [self.old], official, previous=scope, now=self.now))
+        self.assertEqual(scope, scope_from_snapshot({
+            "patch": scope.patch, "scope": {"observationWindowStart": scope.start_iso}
+        }))
+        with self.assertRaises(ValueError):
+            resolve_release_scope(
+                [self.old], {"success": True, "patches": official["patches"][:1]},
+                previous=scope, now=self.now,
+            )
+        with self.assertRaises(ValueError):
+            resolve_release_scope(
+                [self.old], official, previous=CURRENT_SCOPE,
+                now=datetime.fromtimestamp(1795507201, timezone.utc),
+            )
+
+    def test_new_numbered_release_uses_precise_opendota_boundary(self):
+        announced = int(datetime(2026, 12, 7, tzinfo=timezone.utc).timestamp())
+        scope = resolve_release_scope([self.old, self.new], {"success": True, "patches": [
+            {"patch_number": "7.42", "patch_timestamp": 1794988800},
+            {"patch_number": "7.43", "patch_timestamp": announced},
+        ]}, previous=CURRENT_SCOPE, now=self.now)
+        self.assertEqual(scope.start_iso, "2026-12-07T12:00:01Z")
+        with self.assertRaises(ValueError):
+            resolve_release_scope([self.old, self.new], {"success": False},
+                                  previous=CURRENT_SCOPE, now=self.now)
 
 
 if __name__ == "__main__":
