@@ -1,0 +1,53 @@
+name: Prepare manifest update PR
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Reviewed release tag
+        required: true
+        type: string
+      commit:
+        description: Reviewed full release commit SHA
+        required: true
+        type: string
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+concurrency:
+  group: manifest-update
+  cancel-in-progress: false
+jobs:
+  update:
+    if: github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install reviewed release
+        env:
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          # Validate the input before using it as a git argument.
+          python3 -c 'import re,sys; sys.exit(not (re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)",sys.argv[1]) and re.fullmatch(r"[0-9a-f]{40}",sys.argv[2])))' "$VERSION" "$COMMIT"
+          git clone --no-recurse-submodules --branch "$VERSION" https://github.com/Chychyndr/manifest.git "$RUNNER_TEMP/manifest"
+          test "$(git -C "$RUNNER_TEMP/manifest" rev-parse HEAD)" = "$COMMIT"
+          test "$(git -C "$RUNNER_TEMP/manifest" rev-parse "refs/tags/$VERSION^{commit}")" = "$COMMIT"
+          # Initialize only previously opted-in originals for the reviewed release.
+          # Older release sources do not have this command.
+          if [ -f "$RUNNER_TEMP/manifest/scripts/portable.py" ]; then
+            python3 "$RUNNER_TEMP/manifest/scripts/manifest.py" upstream --selected . --init
+          fi
+          python3 "$RUNNER_TEMP/manifest/scripts/manifest.py" install . --release "$VERSION" --commit "$COMMIT" --dry-run
+          python3 "$RUNNER_TEMP/manifest/scripts/manifest.py" install . --release "$VERSION" --commit "$COMMIT"
+          python3 .manifest/scripts/manifest.py check .
+      - name: Open review PR
+        env:
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ inputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: bash "$RUNNER_TEMP/manifest/scripts/update-pr.sh"
