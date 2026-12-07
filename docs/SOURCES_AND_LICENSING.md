@@ -119,13 +119,13 @@ Scope limitation:
 
 Review date: 2026-09-18.
 
-### Current patch 7.42 production pipeline
+### Current-patch production pipeline
 
 Issue #28 / PR #29 use the OpenDota hosted API as the reproducible headline numeric source.
 
 Current query scope:
 - OpenDota Explorer over `public_matches`;
-- observation start: `2026-11-18T21:28:08Z`;
+- observation start: the validated patch boundary in the generated snapshot;
 - observation end: generation time;
 - `avg_rank_tier >= 60` for the Ancient+ headline;
 - conditional `avg_rank_tier >= 80` aggregates for separate Immortal detail evidence;
@@ -139,7 +139,7 @@ Published output contains aggregate hero statistics, qualified hero-vs-hero head
 
 Patch boundary checked on 2026-11-20 against [OpenDota dotaconstants patch metadata](https://github.com/odota/dotaconstants/blob/master/build/patch.json): patch 7.42 (ID 61) starts at `2026-11-18T21:28:07.019Z`. The integer-second Explorer query starts at the next whole second, `2026-11-18T21:28:08Z`, to exclude pre-patch matches. Valve announced the update on [2026-11-18](https://www.dota2.com/newsentry/689773669992367212). Previous-patch STRATZ history and evidence are discarded by the existing patch checks. Production explanations are absent, so no old mechanical explanation is carried forward.
 
-The twice-daily workflow reads Valve's public patch-list metadata (`https://www.dota2.com/datafeed/patchnoteslist`) and the approved OpenDota dotaconstants `build/patch.json` registry before querying and confirms both again before writing the snapshot. Valve lists numbered and lettered updates; OpenDota supplies precise numbered-patch boundaries when available. Valve's timestamp is day-level metadata, not necessarily the actual rollout second (for 7.42 the two sources differ by hours). If no exact matching boundary is available, collection conservatively begins 24 hours after Valve's timestamp, excluding early matches rather than risking a mixed patch. Invalid, future, regressed or inconsistent metadata aborts generation; a patch change during collection also aborts publication. Prior-patch STRATZ aggregates are excluded. This proposed public, read-only patch-metadata access uses no Steam Web API key, accounts, scraping of HTML, or gameplay statistics; owner review of this new access method is required before merging the change. Verified Valve's 7.42a announcement and patch-list entry on 2026-12-07; exact rollout time is not asserted. The workflow uses bounded retries, time-range splitting for expensive Explorer queries, structured logs, and a static generated JSON artifact. Provider availability never becomes a runtime dependency for the frontend.
+The twice-daily workflow reads Valve's public patch-list metadata (`https://www.dota2.com/datafeed/patchnoteslist`) and the approved OpenDota dotaconstants `build/patch.json` registry before querying and confirms both again before writing the snapshot. Valve lists numbered and lettered updates; OpenDota supplies precise numbered-patch boundaries when available. Valve's timestamp is day-level metadata, not necessarily the actual rollout second (for 7.42 the two sources differ by hours). If no exact matching boundary is available, collection conservatively begins 24 hours after Valve's timestamp, excluding early matches rather than risking a mixed patch. Invalid, future, regressed or inconsistent metadata aborts generation; a patch change during collection also aborts publication. Prior-patch STRATZ aggregates are excluded. This public, read-only patch-metadata access is limited to release metadata; it uses no Steam Web API key, accounts, HTML scraping, or gameplay statistics. Verified Valve's 7.42a announcement and both live metadata endpoints on 2026-12-07 ([probe](https://github.com/Chychyndr/DotaGraph/actions/runs/47904829574)). The resolver returned 7.42a with conservative boundary `2026-11-25T08:00:00Z`; exact rollout time is not asserted. The workflow uses bounded retries, time-range splitting for expensive Explorer queries, structured logs, and a static generated JSON artifact. Provider availability never becomes a runtime dependency for the frontend.
 
 STRATZ, DOTABUFF, and Dota2ProTracker remain owner-approved direct sources for compatible secondary/detail evidence. Their observations must retain their own scope/provenance and must not silently alter or inflate the OpenDota headline sample size.
 
