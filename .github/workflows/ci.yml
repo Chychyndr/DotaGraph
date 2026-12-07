@@ -23,6 +23,9 @@ jobs:
         with:
           enable-cache: true
 
+      - name: Verify installed Manifest integrity
+        run: python .manifest/scripts/manifest.py check .
+
       - name: Run data pipeline unit tests
         run: uv run --locked --project pipeline python -m unittest discover -s pipeline/tests -v
 
@@ -31,6 +34,9 @@ jobs:
           node-version: "22"
 
       - run: npm ci
+
+      - name: Diagnose Manifest configuration
+        run: python .manifest/scripts/manifest.py doctor .
 
       - name: Audit npm dependencies
         shell: bash

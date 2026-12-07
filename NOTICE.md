@@ -12,7 +12,7 @@ Before a public production asset strategy is finalized, review the applicable Va
 
 ## Vendored agent skills
 
-Third-party development-agent skills under `.agents/skills/` retain their upstream licenses and notices. See `.agents/skills/THIRD_PARTY_NOTICES.md`.
+Manifest-managed development tooling retains the Manifest license and recorded upstream notices under `.manifest/`. The retained upstream development-agent skills keep their original license. See [skill notices](.agents/skills/THIRD_PARTY_NOTICES.md).
 
 
 ## OpenDota dotaconstants
