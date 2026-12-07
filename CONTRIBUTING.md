@@ -4,6 +4,19 @@ Thanks for helping improve DotaGraph.
 
 Read `AGENTS.md` before making changes. It contains the product contract, graph semantics, source policy, design priorities, and agent-skill guidance.
 
+## Shared development tooling
+
+DotaGraph uses Manifest v1.1.0 at commit `658582c09ed4df2a8e2b8c08afd1c774c37eb392` with the python, frontend, static-web and research profiles. The installed files are tracked; contributors need no separate Manifest installation. Read `.manifest/AGENTS.md` for relevant skills and rules.
+
+Run the read-only integrity check and diagnostics with Python 3.11+:
+
+```bash
+python .manifest/scripts/manifest.py check .
+python .manifest/scripts/manifest.py doctor .
+```
+
+For an update, use a reviewed clean checkout of the matching Manifest release, run its installer with the selected profiles and exact release/commit pair using `--dry-run` first, then review and commit the installation delta in a dedicated PR. Follow `.manifest/rules/consumer-updates.md`. Do not manually edit managed files or state.json. Existing CI remains authoritative; `.manifest/project-checks.json` lists optional local checks.
+
 ## Local setup
 
 ```bash
