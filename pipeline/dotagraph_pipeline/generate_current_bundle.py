@@ -12,7 +12,10 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from .config import CURRENT_SCOPE, generation_end_epoch
+from .config import (
+    CURRENT_SCOPE, PATCH_REGISTRY_URL, PatchScope, generation_end_epoch,
+    resolve_patch_scope, scope_from_snapshot,
+)
 from .layout import (
     WeightedEdge,
     compute_layout,
@@ -302,9 +305,10 @@ def _fetch_pair_rows(
     end_epoch: int,
     *,
     logger: logging.Logger,
+    scope: PatchScope = CURRENT_SCOPE,
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    start_epoch = CURRENT_SCOPE.start_epoch
+    start_epoch = scope.start_epoch
     chunk_index = 0
 
     while start_epoch < end_epoch:
@@ -582,8 +586,8 @@ def collect_stratz_history(
     collected_at: str,
     token: str,
     logger: logging.Logger,
+    scope: PatchScope = CURRENT_SCOPE,
 ) -> dict[str, Any] | None:
-    scope = CURRENT_SCOPE
     start_epoch = (
         previous["endExclusive"] if previous else
         max(scope.start_epoch, end_epoch - STRATZ_BOOTSTRAP_SECONDS)
@@ -709,12 +713,14 @@ def project_stratz_history(
 
 
 def read_stratz_history(
-    payload: dict[str, Any], end_epoch: int,
+    payload: dict[str, Any], end_epoch: int, *, scope: PatchScope = CURRENT_SCOPE,
 ) -> dict[str, Any] | None:
     history = payload.get(STRATZ_HISTORY_KEY)
     if (
         isinstance(history, dict)
-        and history.get("patch") == CURRENT_SCOPE.patch
+        and history.get("patch") == scope.patch
+        and type(history.get("start")) is int
+        and history["start"] >= scope.start_epoch
         and type(history.get("endExclusive")) is int
         and history["endExclusive"] <= end_epoch
     ):
@@ -730,11 +736,12 @@ def add_stratz_evidence(
     collected_at: str,
     token: str,
     logger: logging.Logger,
+    scope: PatchScope = CURRENT_SCOPE,
 ) -> int:
     history = collect_stratz_history(
-        read_stratz_history(payload, end_epoch),
+        read_stratz_history(payload, end_epoch, scope=scope),
         end_epoch=end_epoch - STRATZ_SETTLEMENT_SECONDS,
-        collected_at=collected_at, token=token, logger=logger,
+        collected_at=collected_at, token=token, logger=logger, scope=scope,
     )
     return project_stratz_history(payload, hero_map, history) if history else 0
 
@@ -762,7 +769,7 @@ def read_previous_bundle(repo_root: Path) -> dict[str, Any]:
 
 
 def previous_stratz_evidence(
-    repo_root: Path, payload: dict[str, Any], end_epoch: int,
+    repo_root: Path, payload: dict[str, Any], end_epoch: int, *, scope: PatchScope = CURRENT_SCOPE,
 ) -> list[dict[str, Any]]:
     previous = read_previous_bundle(repo_root)
     if previous.get("patch") != payload["patch"]:
@@ -774,7 +781,7 @@ def previous_stratz_evidence(
         (row["sourceSlug"], row["targetSlug"]) for row in payload["relationships"]
     }
     retained = []
-    cutoff = max(CURRENT_SCOPE.start_epoch, end_epoch - 36 * 60 * 60)
+    cutoff = max(scope.start_epoch, end_epoch - 36 * 60 * 60)
     for row in observations:
         if not isinstance(row, dict) or row.get("provider") != "STRATZ":
             continue
@@ -797,43 +804,44 @@ def generate(
     now: datetime | None = None,
     logger: logging.Logger,
     stratz_token: str = "",
+    scope: PatchScope = CURRENT_SCOPE,
 ) -> dict[str, Any]:
     generated_at = now or datetime.now(timezone.utc)
     end_epoch = generation_end_epoch(generated_at)
-    if end_epoch <= CURRENT_SCOPE.start_epoch:
+    if end_epoch <= scope.start_epoch:
         raise RuntimeError("Current-patch observation window is empty")
 
     log_event(
         logger,
         "generation_start",
-        patch=CURRENT_SCOPE.patch,
-        windowStart=CURRENT_SCOPE.start_iso,
+        patch=scope.patch,
+        windowStart=scope.start_iso,
         windowEnd=_iso_from_epoch(end_epoch),
-        rankScope=CURRENT_SCOPE.rank_scope,
-        minimumSample=CURRENT_SCOPE.minimum_sample,
-        layoutFallbackMinimumSample=CURRENT_SCOPE.layout_fallback_minimum_sample,
+        rankScope=scope.rank_scope,
+        minimumSample=scope.minimum_sample,
+        layoutFallbackMinimumSample=scope.layout_fallback_minimum_sample,
     )
 
     catalog_slugs = _load_catalog(repo_root)
     hero_map = _load_opendota_hero_map(repo_root, catalog_slugs)
-    rows = _fetch_pair_rows(end_epoch, logger=logger)
+    rows = _fetch_pair_rows(end_epoch, logger=logger, scope=scope)
     pairs = _normalize_pairs(rows, hero_map)
     rank_pairs = _normalize_rank_pairs(rows, hero_map)
     immortal_pairs = _normalize_immortal_pairs(rows, hero_map)
     totals = hero_totals(pairs)
     ranked = rank_relationships(
         pairs,
-        minimum_sample=CURRENT_SCOPE.minimum_sample,
+        minimum_sample=scope.minimum_sample,
     )
     layout_candidates = rank_relationships(
         pairs,
-        minimum_sample=CURRENT_SCOPE.minimum_sample,
+        minimum_sample=scope.minimum_sample,
         confidence_z=0.0,
     )
     layout_relationships = _select_layout_relationships(layout_candidates)
     layout_fallback_candidates = rank_relationships(
         pairs,
-        minimum_sample=CURRENT_SCOPE.layout_fallback_minimum_sample,
+        minimum_sample=scope.layout_fallback_minimum_sample,
         confidence_z=0.0,
     )
     layout_relationships = _ensure_layout_neighbors(
@@ -849,7 +857,7 @@ def generate(
     metrics = layout_metrics(positions, weighted_edges)
 
     qualifying_pair_count = sum(
-        1 for pair in pairs if pair.matches >= CURRENT_SCOPE.minimum_sample
+        1 for pair in pairs if pair.matches >= scope.minimum_sample
     )
 
     log_event(
@@ -928,19 +936,19 @@ def generate(
                 "sourceWinRate": source_wins / pair.matches,
                 "sampleSize": pair.matches,
                 "scope": {
-                    "patch": CURRENT_SCOPE.patch,
+                    "patch": scope.patch,
                     "rankScope": "immortal",
                     "matchPopulation": "ranked_all_draft_5v5",
-                    "observationWindowStart": CURRENT_SCOPE.start_iso,
+                    "observationWindowStart": scope.start_iso,
                     "observationWindowEndExclusive": observation_end_iso,
                 },
                 "provenance": {
                     "sourceUrl": "https://www.opendota.com/",
                     "queryScope": (
                         "public_matches:"
-                        f"avg_rank_tier>={CURRENT_SCOPE.immortal_avg_rank_tier_min}:"
-                        f"game_mode={CURRENT_SCOPE.game_mode}:"
-                        f"lobby_type={CURRENT_SCOPE.lobby_type}"
+                        f"avg_rank_tier>={scope.immortal_avg_rank_tier_min}:"
+                        f"game_mode={scope.game_mode}:"
+                        f"lobby_type={scope.lobby_type}"
                     ),
                     "collectedAt": generated_at_iso,
                 },
@@ -950,17 +958,17 @@ def generate(
     payload = {
         "schemaVersion": 2,
         "kind": "current-production-matchups",
-        "patch": CURRENT_SCOPE.patch,
+        "patch": scope.patch,
         "generatedAt": generated_at_iso,
         "scope": {
-            "rankScope": CURRENT_SCOPE.rank_scope,
+            "rankScope": scope.rank_scope,
             "rankLabel": "Ancient+",
-            "minimumSample": CURRENT_SCOPE.minimum_sample,
-            "maxVisiblePerDirection": CURRENT_SCOPE.max_visible_per_direction,
-            "openDotaAvgRankTierMin": CURRENT_SCOPE.avg_rank_tier_min,
-            "gameMode": CURRENT_SCOPE.game_mode,
-            "lobbyType": CURRENT_SCOPE.lobby_type,
-            "observationWindowStart": CURRENT_SCOPE.start_iso,
+            "minimumSample": scope.minimum_sample,
+            "maxVisiblePerDirection": scope.max_visible_per_direction,
+            "openDotaAvgRankTierMin": scope.avg_rank_tier_min,
+            "gameMode": scope.game_mode,
+            "lobbyType": scope.lobby_type,
+            "observationWindowStart": scope.start_iso,
             "observationWindowEndExclusive": observation_end_iso,
         },
         "provenance": {
@@ -999,18 +1007,18 @@ def generate(
         },
     }
 
-    history = read_stratz_history(read_previous_bundle(repo_root), end_epoch)
+    history = read_stratz_history(read_previous_bundle(repo_root), end_epoch, scope=scope)
     if history:
         project_stratz_history(payload, hero_map, history)
     if stratz_token:
         try:
             add_stratz_evidence(
                 payload, hero_map, end_epoch=end_epoch,
-                collected_at=generated_at_iso, token=stratz_token, logger=logger,
+                collected_at=generated_at_iso, token=stratz_token, logger=logger, scope=scope,
             )
         except RuntimeError as exc:
             if not history:
-                retained = previous_stratz_evidence(repo_root, payload, end_epoch)
+                retained = previous_stratz_evidence(repo_root, payload, end_epoch, scope=scope)
                 replace_stratz_evidence(payload, retained)
             log_event(
                 logger, "stratz_evidence_unavailable", level=logging.WARNING,
@@ -1030,15 +1038,15 @@ def generate(
             ),
             immortalPairCount=len(immortal_pairs),
             rankedRelationshipCount=len(ranked),
-            avgRankTierMin=CURRENT_SCOPE.immortal_avg_rank_tier_min,
-            windowStart=CURRENT_SCOPE.start_iso,
+            avgRankTierMin=scope.immortal_avg_rank_tier_min,
+            windowStart=scope.start_iso,
             windowEnd=observation_end_iso,
         )
 
     log_event(
         logger,
         "generation_complete",
-        patch=CURRENT_SCOPE.patch,
+        patch=scope.patch,
         relationshipCount=len(relationships),
         generatedAt=payload["generatedAt"],
     )
@@ -1064,9 +1072,23 @@ def main() -> None:
         output_path = repo_root / output_path
 
     try:
-        payload = generate(
-            repo_root, logger=logger, stratz_token=os.getenv("STRATZ_API_TOKEN", "").strip(),
+        previous = scope_from_snapshot(read_previous_bundle(repo_root))
+        now = datetime.now(timezone.utc)
+        scope = resolve_patch_scope(
+            _request_json(PATCH_REGISTRY_URL, logger=logger, attempts=3),
+            previous=previous, now=now,
         )
+        log_event(logger, "patch_resolved", patch=scope.patch, windowStart=scope.start_iso)
+        payload = generate(
+            repo_root, now=now, logger=logger,
+            stratz_token=os.getenv("STRATZ_API_TOKEN", "").strip(), scope=scope,
+        )
+        confirmed = resolve_patch_scope(
+            _request_json(PATCH_REGISTRY_URL, logger=logger, attempts=3),
+            previous=scope, now=datetime.now(timezone.utc),
+        )
+        if confirmed != scope:
+            raise RuntimeError("Patch changed during generation; discard mixed snapshot and retry.")
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text(
             json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
