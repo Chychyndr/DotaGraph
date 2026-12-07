@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 
 from .config import (
     CURRENT_SCOPE, PATCH_REGISTRY_URL, PatchScope, generation_end_epoch,
-    resolve_patch_scope, scope_from_snapshot,
+    VALVE_PATCH_LIST_URL, resolve_release_scope, scope_from_snapshot,
 )
 from .layout import (
     WeightedEdge,
@@ -1074,8 +1074,9 @@ def main() -> None:
     try:
         previous = scope_from_snapshot(read_previous_bundle(repo_root))
         now = datetime.now(timezone.utc)
-        scope = resolve_patch_scope(
+        scope = resolve_release_scope(
             _request_json(PATCH_REGISTRY_URL, logger=logger, attempts=3),
+            _request_json(VALVE_PATCH_LIST_URL, logger=logger, attempts=3),
             previous=previous, now=now,
         )
         log_event(logger, "patch_resolved", patch=scope.patch, windowStart=scope.start_iso)
@@ -1083,8 +1084,9 @@ def main() -> None:
             repo_root, now=now, logger=logger,
             stratz_token=os.getenv("STRATZ_API_TOKEN", "").strip(), scope=scope,
         )
-        confirmed = resolve_patch_scope(
+        confirmed = resolve_release_scope(
             _request_json(PATCH_REGISTRY_URL, logger=logger, attempts=3),
+            _request_json(VALVE_PATCH_LIST_URL, logger=logger, attempts=3),
             previous=scope, now=datetime.now(timezone.utc),
         )
         if confirmed != scope:
