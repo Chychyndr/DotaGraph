@@ -89,7 +89,7 @@ Do not over-generalize current code in anticipation of every future node type. K
 
 The public product represents the current Dota patch.
 
-The current configured patch is 7.42. Do not hardcode business logic around that exact string. Patch is configuration/data metadata.
+Resolve the current patch at generation time using the documented release metadata sources. Do not hardcode business logic around a particular patch string. Patch and observation boundary are configuration/data metadata.
 
 When a new patch arrives:
 - update data;
