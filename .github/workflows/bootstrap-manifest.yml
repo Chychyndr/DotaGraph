@@ -1,0 +1,66 @@
+name: Bootstrap pinned Manifest
+
+on:
+  push:
+    branches: [chore/manifest-integration]
+    paths:
+      - .github/workflows/bootstrap-manifest.yml
+
+permissions:
+  contents: write
+
+jobs:
+  install:
+    if: github.repository == 'Chychyndr/DotaGraph' && github.ref == 'refs/heads/chore/manifest-integration'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@v10.2.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Install reviewed Manifest release
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e .manifest/state.json
+          source_dir="$RUNNER_TEMP/manifest-v1.1.0"
+          git clone --depth 1 --branch v1.1.0 https://github.com/Chychyndr/manifest.git "$source_dir"
+          test "$(git -C "$source_dir" rev-parse HEAD)" = "658582c09ed4df2a8e2b8c08afd1c774c37eb392"
+          python "$source_dir/scripts/manifest.py" validate
+          args=(install "$GITHUB_WORKSPACE" --release v1.1.0 --commit 658582c09ed4df2a8e2b8c08afd1c774c37eb392 --profile python --profile frontend --profile static-web --profile research)
+          python "$source_dir/scripts/manifest.py" "${args[@]}" --dry-run --verbose
+          python "$source_dir/scripts/manifest.py" "${args[@]}"
+          # Only replace old skills with a matching Manifest playbook.
+          git rm -r -- .agents/skills/{caveman,context-canary,deslopify,humanizer,junior-to-senior,last-20-percent,loop-factory}
+          git rm -- .agents/skills/_licenses/blader-humanizer-LICENSE.txt
+          cat > .manifest/project-checks.json <<'JSON'
+          {
+            "commands": [
+              ["uv", "run", "--locked", "--project", "pipeline", "python", "-m", "unittest", "discover", "-s", "pipeline/tests", "-v"],
+              ["npm", "run", "typecheck"],
+              ["npm", "test"],
+              ["npm", "run", "build"],
+              ["npm", "run", "design:detect"],
+              ["npm", "run", "test:e2e"]
+            ]
+          }
+          JSON
+          python .manifest/scripts/manifest.py check .
+          python .manifest/scripts/manifest.py doctor . --latest v1.1.0
+          test -f .agents/skills/interface-kit/SKILL.md
+          test -f .agents/skills/grill-me/SKILL.md
+          test "$(find .agents/skills -path '*/manifest-*/SKILL.md' -type f | wc -l)" -eq 14
+          git add -- .manifest .agents/skills
+          git diff --cached --check
+          git diff --cached --stat
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore: install pinned Manifest v1.1.0"
+          git push origin HEAD:refs/heads/chore/manifest-integration
