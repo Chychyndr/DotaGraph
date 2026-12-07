@@ -1,20 +1,7 @@
 # Project agent skills
 
-This directory contains portable third-party skills vendored for DotaGraph agent workflows.
+Shared playbooks are installed by [Manifest](https://github.com/Chychyndr/manifest) and discovered under `manifest-*/SKILL.md`. See [the Manifest index](../../.manifest/AGENTS.md) and [root project instructions](../../AGENTS.md). Use only skills relevant to the task.
 
-Available:
-- caveman
-- context-canary
-- deslopify
-- grill-me
-- humanizer
-- interface-kit
-- junior-to-senior
-- last-20-percent
-- loop-factory
+Additional upstream skills: Interface Kit and Grill Me. See THIRD_PARTY_NOTICES.md for their license.
 
-Project rules and recommended usage live in the root AGENTS.md.
-
-Do not treat these files as DotaGraph runtime dependencies. Preserve their upstream license notices when updating or redistributing them.
-
-Impeccable is intentionally used through its supported package/CLI workflow instead of being partially copied into this directory.
+Manifest-managed files must be updated using its pinned installer. The project-owned skill documentation and retained upstream skills are outside the managed inventory. Impeccable's locked CLI is available through `npm run design:detect`; no extra runtime is vendored.
