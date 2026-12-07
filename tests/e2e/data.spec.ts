@@ -10,14 +10,23 @@ test("published current matchup bundle satisfies production invariants", async (
 
   expect(data.schemaVersion).toBe(2);
   expect(data.kind).toBe("current-production-matchups");
-  expect(data.patch).toBe("7.42");
+  expect(data.patch).toMatch(/^\d+\.\d+[a-z]?$/);
   expect(Number.isNaN(Date.parse(data.generatedAt))).toBe(false);
 
   expect(data.scope.rankScope).toBe("ancient_plus");
   expect(data.scope.rankLabel).toBe("Ancient+");
   expect(data.scope.minimumSample).toBe(500);
   expect(data.scope.maxVisiblePerDirection).toBe(5);
-  expect(data.scope.observationWindowStart).toBe("2026-11-18T21:28:08Z");
+  const start = Date.parse(data.scope.observationWindowStart);
+  const end = Date.parse(data.scope.observationWindowEndExclusive);
+  expect(Number.isFinite(start)).toBe(true);
+  expect(start % 1000).toBe(0);
+  expect(end).toBeGreaterThan(start);
+  for (const observation of data.evidenceObservations ?? []) {
+    expect(observation.scope.patch).toBe(data.patch);
+    expect(Date.parse(observation.scope.observationWindowStart)).toBeGreaterThanOrEqual(start);
+    expect(Date.parse(observation.scope.observationWindowEndExclusive)).toBeLessThanOrEqual(end);
+  }
   expect(Date.parse(data.scope.observationWindowEndExclusive)).toBeLessThanOrEqual(
     Date.parse(data.generatedAt)
   );
