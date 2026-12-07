@@ -1,36 +1,7 @@
 # Third-party skill notices
 
-The files under .agents/skills are vendored development-agent skills and are not part of the DotaGraph product runtime.
+Manifest playbooks and supporting files are distributed with [the Manifest license](../../.manifest/LICENSE), upstream notices under `.manifest/licenses/upstream/`, and provenance in `.manifest/skills.lock`.
 
-## JuliusBrussee/skills
+The retained Interface Kit and Grill Me skills are from [JuliusBrussee/skills](https://github.com/JuliusBrussee/skills), MIT; see [_licenses/JuliusBrussee-skills-LICENSE.txt](_licenses/JuliusBrussee-skills-LICENSE.txt).
 
-Source: https://github.com/JuliusBrussee/skills
-
-Vendored skills:
-- caveman
-- context-canary
-- deslopify
-- grill-me
-- interface-kit
-- junior-to-senior
-- last-20-percent
-- loop-factory
-
-License: MIT.
-See _licenses/JuliusBrussee-skills-LICENSE.txt.
-
-## blader/humanizer
-
-Source: https://github.com/blader/humanizer
-
-Vendored skill:
-- humanizer
-
-License: MIT.
-See _licenses/blader-humanizer-LICENSE.txt.
-
-## Impeccable
-
-Source: https://github.com/CoeusInstitute/impeccable-ui-skill
-
-Impeccable is referenced by AGENTS.md but is not vendored here. Its current upstream distribution contains a large CLI/runtime bundle (dozens of reference/runtime files), so copying a partial skill would be broken and vendoring the whole runtime would be unnecessary duplication. Use its supported package/CLI workflow, such as the detector described in AGENTS.md.
+Impeccable is also used through the project's locked npm development dependency. Its package license remains separate from the local Manifest playbook. These tools are development-only.
