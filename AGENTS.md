@@ -693,7 +693,8 @@ No current requirement. Revisit only if an actual CDN/serverless/edge feature re
 
 Manifest supplies the shared development playbooks. Use the task-specific selection in [.manifest/AGENTS.md](.manifest/AGENTS.md), including UB Mode and Ponytail for code and review, Security Review for provider access and secrets, and Anti-AI Design and Modern Web Guidance for UI work. Keep communication concise without losing test evidence or technical detail. For authored text, preserve exact statistics, provenance, quotes and license text.
 
-Two additional upstream skills are retained under .agents/skills/:
+Project-specific additions under .agents/skills/:
+- [dotagraph-anti-ai-design](.agents/skills/dotagraph-anti-ai-design/SKILL.md) for all UI design, implementation and visual review; temporarily copied from a pinned post-release Manifest commit.
 - [interface-kit](.agents/skills/interface-kit/SKILL.md) for UI implementation and review; approved Figma and DESIGN.md take precedence.
 - [grill-me](.agents/skills/grill-me/SKILL.md) for difficult product and methodology decisions, without blocking routine implementation.
 
