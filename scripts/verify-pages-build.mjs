@@ -16,6 +16,11 @@ if (!existsSync(indexPath)) fail("dist/index.html does not exist.");
 
 const html = readFileSync(indexPath, "utf8");
 
+const head = html.match(/<head\b[^>]*>([\s\S]*?)<\/head>/i)?.[1] ?? "";
+if (!/<meta\s+name=["\']darkreader-lock["\']\s*\/?>/i.test(head)) {
+  fail("the document head is missing the Dark Reader lock.");
+}
+
 if (html.includes("/src/main.tsx")) {
   fail("the production artifact still references the Vite source entry.");
 }
