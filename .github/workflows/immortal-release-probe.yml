@@ -1,0 +1,76 @@
+name: Probe current release and STRATZ
+
+on:
+  push:
+    branches: [feat/verified-immortal-collection]
+    paths:
+      - .github/workflows/immortal-release-probe.yml
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    if: github.repository == 'Chychyndr/DotaGraph' && github.ref == 'refs/heads/feat/verified-immortal-collection'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@v10.2.0
+      - name: Verify live patch registry
+        run: |
+          uv run --locked --project pipeline python - <<'PY'
+          from datetime import datetime, timezone
+          from pathlib import Path
+          from dotagraph_pipeline.config import PATCH_REGISTRY_URL, VALVE_PATCH_LIST_URL, resolve_release_scope, scope_from_snapshot
+          from dotagraph_pipeline.generate_current_bundle import _request_json, read_previous_bundle
+          from dotagraph_pipeline.logging_utils import configure_logging
+          logger = configure_logging()
+          previous = scope_from_snapshot(read_previous_bundle(Path.cwd()))
+          scope = resolve_release_scope(
+              _request_json(PATCH_REGISTRY_URL, logger=logger, attempts=2),
+              _request_json(VALVE_PATCH_LIST_URL, logger=logger, attempts=2),
+              previous=previous, now=datetime.now(timezone.utc),
+          )
+          print(f"Resolved patch {scope.patch}, safe boundary {scope.start_iso}")
+          PY
+      - name: Verify exact provider version and a bounded real sample
+        env:
+          STRATZ_API_TOKEN: ${{ secrets.STRATZ_API_TOKEN }}
+          OPENDOTA_API_KEY: ${{ secrets.OPENDOTA_API_KEY }}
+        run: |
+          uv run --locked --project pipeline python - <<'PY'
+          from datetime import datetime, timezone
+          from pathlib import Path
+          import os
+          from dotagraph_pipeline.config import PATCH_REGISTRY_URL, VALVE_PATCH_LIST_URL, resolve_release_scope, scope_from_snapshot
+          from dotagraph_pipeline.generate_current_bundle import _api_url, _request_json, read_previous_bundle
+          from dotagraph_pipeline.logging_utils import configure_logging
+          from dotagraph_pipeline.stratz_preview import game_version_id, fetch_matches, verified_immortal_pairs
+          logger = configure_logging()
+          now = datetime.now(timezone.utc)
+          scope = resolve_release_scope(
+              _request_json(PATCH_REGISTRY_URL, logger=logger, attempts=2),
+              _request_json(VALVE_PATCH_LIST_URL, logger=logger, attempts=2),
+              previous=scope_from_snapshot(read_previous_bundle(Path.cwd())), now=now,
+          )
+          token = os.environ.get("STRATZ_API_TOKEN", "").strip()
+          version = game_version_id(scope.patch, token)
+          print(f"STRATZ exact patch {scope.patch}, game version ID {version}", flush=True)
+          end = int(now.timestamp()) - 7200
+          start = max(scope.start_epoch, end - 86400)
+          sql = f"SELECT match_id FROM public_matches WHERE avg_rank_tier = 75 AND start_time >= {start} AND start_time < {end} AND game_mode = 22 AND lobby_type = 7 ORDER BY start_time DESC, match_id DESC LIMIT 10"
+          rows = _request_json(_api_url("/explorer", {"sql": sql}), logger=logger, attempts=2)["rows"]
+          ids = [row["match_id"] for row in rows]
+          if not ids:
+              raise RuntimeError("No candidates in bounded live probe")
+          matches = fetch_matches(ids, token)
+          counts = verified_immortal_pairs(matches, version)
+          accepted = sum(pair.matches for pair in counts.values()) // 25
+          print(f"Live probe: requested {len(ids)}, returned {len(matches)}, verified Immortal {accepted}. No data published.")
+          PY
