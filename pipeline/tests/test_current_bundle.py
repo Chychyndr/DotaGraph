@@ -728,21 +728,65 @@ class ImmortalIntervalTests(unittest.TestCase):
         project_stratz_history(payload, {}, sample)
         self.assertNotIn("stratzImmortalHistory", payload)
 
-    def test_unindexed_match_preserves_history_for_independent_recent_collection(self):
+    def test_unindexed_match_queues_whole_second_and_resumes_without_double_count(self):
         from dotagraph_pipeline.stratz_preview import IncompleteMatch
         previous = {"collectionMode": "complete-intervals-bulk", "start": self.start,
                     "endExclusive": self.start + 1, "gameVersionId": 190,
-                    "matchCount": 1, "candidateCount": 1, "pairs": []}
-        with (patch(f"{self.module}._request_json", return_value={"rows": [
-                {"match_id": 1, "start_time": self.start+1}]}),
+                    "matchCount": 1, "candidateCount": 1, "pairs": [
+                        [a, b, 1, 1] for a in range(1, 6) for b in range(6, 11)]}
+        rows = [{"match_id": 2, "start_time": self.start + 1},
+                {"match_id": 3, "start_time": self.start + 2}]
+        with (patch(f"{self.module}._request_json", return_value={"rows": rows}),
               patch(f"{self.module}.game_version_id", return_value=190),
-              patch(f"{self.module}.fetch_matches", side_effect=IncompleteMatch("pending"))):
+              patch(f"{self.module}.fetch_matches", side_effect=[
+                  IncompleteMatch("pending"), [dict(self.match, id=3)]])):
             result = collect_stratz_history(previous, end_epoch=self.end,
                     collected_at=FIXTURE_SCOPE.start_iso, token="test-token",
                     logger=configure_logging(), scope=FIXTURE_SCOPE)
         self.assertTrue(result["indexing"])
-        self.assertEqual(result["endExclusive"], previous["endExclusive"])
-        self.assertEqual(result["matchCount"], 1)
+        self.assertEqual(result["endExclusive"], self.end)
+        self.assertEqual(result["matchCount"], 2)
+        self.assertEqual(result["candidateCount"], 2)
+        self.assertEqual(result["pendingCount"], 1)
+        self.assertEqual(result["backlogSeconds"], 99)
+        payload = {"relationships": [{"sourceSlug": "axe", "targetSlug": "viper"}],
+                   "coverage": {}}
+        self.assertEqual(project_stratz_history(payload, {1: "axe", 6: "viper"}, result), 0)
+        self.assertEqual(read_stratz_history(payload, self.end, scope=FIXTURE_SCOPE), result)
+        with (patch(f"{self.module}._request_json", return_value={"rows": rows[:1]}),
+              patch(f"{self.module}.game_version_id", return_value=190),
+              patch(f"{self.module}.fetch_matches", return_value=[dict(self.match, id=2)]) as fetch):
+            resumed = collect_stratz_history(result, end_epoch=self.end,
+                    collected_at=FIXTURE_SCOPE.start_iso, token="test-token",
+                    logger=configure_logging(), scope=FIXTURE_SCOPE)
+        fetch.assert_called_once_with([2], "test-token")
+        self.assertEqual(resumed["pendingCount"], 0)
+        self.assertEqual(resumed["backlogSeconds"], 0)
+        self.assertEqual(resumed["matchCount"], 3)
+        self.assertEqual(resumed["candidateCount"], 3)
+        self.assertTrue(all(pair[2] == 3 for pair in resumed["pairs"]))
+        self.assertEqual(project_stratz_history(payload, {1: "axe", 6: "viper"}, resumed), 1)
+
+    def test_pending_cohort_change_is_not_silently_counted(self):
+        from dotagraph_pipeline.stratz_preview import IncompleteMatch
+        rows = [{"match_id": 1, "start_time": self.start}]
+        with (patch(f"{self.module}._request_json", return_value={"rows": rows}),
+              patch(f"{self.module}.game_version_id", return_value=190),
+              patch(f"{self.module}.fetch_matches", side_effect=IncompleteMatch("pending"))):
+            result = collect_stratz_history(None, end_epoch=self.end,
+                    collected_at=FIXTURE_SCOPE.start_iso, token="test-token",
+                    logger=configure_logging(), scope=FIXTURE_SCOPE)
+        with (patch(f"{self.module}._request_json", return_value={"rows": [
+                {"match_id": 2, "start_time": self.start}]}),
+              patch(f"{self.module}.game_version_id", return_value=190),
+              patch(f"{self.module}.fetch_matches") as fetch):
+            resumed = collect_stratz_history(result, end_epoch=self.end,
+                    collected_at=FIXTURE_SCOPE.start_iso, token="test-token",
+                    logger=configure_logging(), scope=FIXTURE_SCOPE)
+        fetch.assert_not_called()
+        self.assertEqual(resumed["pendingSeconds"], result["pendingSeconds"])
+        self.assertEqual(resumed["matchCount"], 0)
+        self.assertEqual(resumed["candidateCount"], 0)
 
     def test_incomplete_interval_cannot_advance_checkpoint(self):
         previous = {"collectionMode": "complete-intervals-bulk", "start": self.start,
