@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- Start hero search by typing outside the search field and use Valve's square Slardar icon in the portrait atlas.
+- Start hero search by typing outside the search field.
 
 - Continue Immortal discovery past unresolved whole-second cohorts, retry them separately, report progress, and retain only correctly scoped evidence.
 

@@ -17,17 +17,13 @@ const MAX_BYTES = 1_500_000;
 const SOURCE_ROOT =
   "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes";
 
-// The default website portrait for Slardar is outdated. Use Valve's
-// square hero icon from the same CDN until its large portrait is refreshed.
-const PORTRAIT_OVERRIDES = { slardar: "icons/slardar.png" };
-
 const catalogBytes = await readFile(catalogPath);
 const heroes = JSON.parse(catalogBytes.toString("utf8"));
 const { patch } = JSON.parse(await readFile(join(root, "public/data/current-matchups.json"), "utf8"));
 const rows = Math.ceil(heroes.length / COLUMNS);
 const signature = createHash("sha256")
   .update(catalogBytes)
-  .update(JSON.stringify({ patch, columns: COLUMNS, cellSize: CELL_SIZE, quality: QUALITY, source: SOURCE_ROOT, portraitOverrides: PORTRAIT_OVERRIDES }))
+  .update(JSON.stringify({ patch, columns: COLUMNS, cellSize: CELL_SIZE, quality: QUALITY, source: SOURCE_ROOT }))
   .digest("hex");
 
 async function canReuseAtlas() {
@@ -57,11 +53,9 @@ await mkdir(outputDir, { recursive: true });
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function fetchPortrait(hero) {
-  const slug = hero.portrait ?? hero.slug;
+async function fetchPortrait(slug) {
   if (!/^[a-z0-9_]+$/.test(slug)) throw new Error("Invalid portrait identifier");
-  const path = PORTRAIT_OVERRIDES[hero.slug] ?? `${slug}.png`;
-  const url = `${SOURCE_ROOT}/${path}`;
+  const url = `${SOURCE_ROOT}/${slug}.png`;
   let lastError;
 
   for (let attempt = 1; attempt <= 4; attempt += 1) {
@@ -107,7 +101,7 @@ async function mapWithConcurrency(items, limit, worker) {
 console.log(`Building one local hero atlas from ${heroes.length} source portraits…`);
 
 const layers = await mapWithConcurrency(heroes, 12, async (hero, index) => {
-  const input = await fetchPortrait(hero);
+  const input = await fetchPortrait(hero.portrait ?? hero.slug);
   const square = await sharp(input)
     .resize(CELL_SIZE, CELL_SIZE, {
       fit: "cover",
@@ -157,8 +151,7 @@ const manifest = {
   cellSize: CELL_SIZE,
   quality: QUALITY,
   bytes: atlas.size,
-  source: SOURCE_ROOT,
-  portraitOverrides: PORTRAIT_OVERRIDES
+  source: SOURCE_ROOT
 };
 
 await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
