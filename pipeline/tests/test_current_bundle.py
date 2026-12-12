@@ -703,6 +703,24 @@ class ImmortalIntervalTests(unittest.TestCase):
         result["pairs"].pop()
         self.assertIsNone(read_stratz_history(payload, self.end, scope=FIXTURE_SCOPE))
 
+    def test_recent_missing_match_never_counts_or_advances_history(self):
+        from dotagraph_pipeline.stratz_preview import IncompleteMatch
+        rows = [{"match_id": i, "start_time": self.start} for i in (1, 2)]
+        with (patch(f"{self.module}._request_json", return_value={"rows": rows}),
+              patch(f"{self.module}.game_version_id", return_value=190),
+              patch(f"{self.module}.fetch_matches", side_effect=[
+                  IncompleteMatch("pending"), [dict(self.match, id=2)]])):
+            sample = collect_stratz_history(None, end_epoch=self.end, recent=True,
+                    collected_at=FIXTURE_SCOPE.start_iso, token="test-token",
+                    logger=configure_logging(), scope=FIXTURE_SCOPE)
+        self.assertEqual(sample["pendingCount"], 1)
+        self.assertEqual(sample["candidateCount"], 2)
+        self.assertEqual(sample["matchCount"], 1)
+        self.assertEqual(len(sample["pairs"]), 25)
+        payload = {"relationships": [], "coverage": {}}
+        project_stratz_history(payload, {}, sample)
+        self.assertNotIn("stratzImmortalHistory", payload)
+
     def test_unindexed_match_preserves_history_for_independent_recent_collection(self):
         from dotagraph_pipeline.stratz_preview import IncompleteMatch
         previous = {"collectionMode": "complete-intervals-bulk", "start": self.start,
