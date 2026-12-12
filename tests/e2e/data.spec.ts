@@ -1,3 +1,4 @@
+import heroCatalog from "../../src/data/heroCatalog.json";
 import { expect, test } from "@playwright/test";
 import { buildDatasetFromProductionSnapshot } from "../../src/data/productionSnapshot";
 import { selectRelations } from "../../src/domain/relationships";
@@ -32,10 +33,10 @@ test("published current matchup bundle satisfies production invariants", async (
   );
 
   expect(data.provenance.headlineSource).toBe("OpenDota");
-  expect(data.coverage.catalogHeroCount).toBe(127);
-  expect(data.coverage.mappedHeroCount).toBe(127);
-  expect(Object.keys(data.positions)).toHaveLength(127);
-  expect(Object.keys(data.heroStats)).toHaveLength(127);
+  expect(data.coverage.catalogHeroCount).toBe(heroCatalog.length);
+  expect(data.coverage.mappedHeroCount).toBe(heroCatalog.length);
+  expect(Object.keys(data.positions)).toHaveLength(heroCatalog.length);
+  expect(Object.keys(data.heroStats)).toHaveLength(heroCatalog.length);
 
   expect(data.relationships.length).toBeGreaterThan(0);
   expect(data.relationships.length).toBe(data.coverage.rankedRelationshipCount);

@@ -104,10 +104,10 @@ describe("hero search", () => {
 
 
 describe("hero roster", () => {
-  it("contains the complete current 127-hero roster with stable unique identity", () => {
-    expect(heroes).toHaveLength(127);
-    expect(new Set(heroes.map((hero) => hero.id)).size).toBe(127);
-    expect(new Set(heroes.map((hero) => hero.slug)).size).toBe(127);
+  it("contains the complete catalog roster with stable unique identity", () => {
+    expect(heroes).toHaveLength(heroCatalog.length);
+    expect(new Set(heroes.map((hero) => hero.id)).size).toBe(heroCatalog.length);
+    expect(new Set(heroes.map((hero) => hero.slug)).size).toBe(heroCatalog.length);
     expect(heroes.some((hero) => hero.name === "Largo")).toBe(true);
     expect(heroes.some((hero) => hero.name === "Kez")).toBe(true);
     expect(heroes.some((hero) => hero.name === "Ringmaster")).toBe(true);
