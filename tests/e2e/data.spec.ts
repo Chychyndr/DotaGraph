@@ -1,3 +1,4 @@
+import heroCatalog from "../../src/data/heroCatalog.json" with { type: "json" };
 import { expect, test } from "@playwright/test";
 import { buildDatasetFromProductionSnapshot } from "../../src/data/productionSnapshot";
 import { selectRelations } from "../../src/domain/relationships";
@@ -10,23 +11,32 @@ test("published current matchup bundle satisfies production invariants", async (
 
   expect(data.schemaVersion).toBe(2);
   expect(data.kind).toBe("current-production-matchups");
-  expect(data.patch).toBe("7.42");
+  expect(data.patch).toMatch(/^\d+\.\d+[a-z]?$/);
   expect(Number.isNaN(Date.parse(data.generatedAt))).toBe(false);
 
   expect(data.scope.rankScope).toBe("ancient_plus");
   expect(data.scope.rankLabel).toBe("Ancient+");
   expect(data.scope.minimumSample).toBe(500);
   expect(data.scope.maxVisiblePerDirection).toBe(5);
-  expect(data.scope.observationWindowStart).toBe("2026-11-18T21:28:08Z");
+  const start = Date.parse(data.scope.observationWindowStart);
+  const end = Date.parse(data.scope.observationWindowEndExclusive);
+  expect(Number.isFinite(start)).toBe(true);
+  expect(start % 1000).toBe(0);
+  expect(end).toBeGreaterThan(start);
+  for (const observation of data.evidenceObservations ?? []) {
+    expect(observation.scope.patch).toBe(data.patch);
+    expect(Date.parse(observation.scope.observationWindowStart)).toBeGreaterThanOrEqual(start);
+    expect(Date.parse(observation.scope.observationWindowEndExclusive)).toBeLessThanOrEqual(end);
+  }
   expect(Date.parse(data.scope.observationWindowEndExclusive)).toBeLessThanOrEqual(
     Date.parse(data.generatedAt)
   );
 
   expect(data.provenance.headlineSource).toBe("OpenDota");
-  expect(data.coverage.catalogHeroCount).toBe(127);
-  expect(data.coverage.mappedHeroCount).toBe(127);
-  expect(Object.keys(data.positions)).toHaveLength(127);
-  expect(Object.keys(data.heroStats)).toHaveLength(127);
+  expect(data.coverage.catalogHeroCount).toBe(heroCatalog.length);
+  expect(data.coverage.mappedHeroCount).toBe(heroCatalog.length);
+  expect(Object.keys(data.positions)).toHaveLength(heroCatalog.length);
+  expect(Object.keys(data.heroStats)).toHaveLength(heroCatalog.length);
 
   expect(data.relationships.length).toBeGreaterThan(0);
   expect(data.relationships.length).toBe(data.coverage.rankedRelationshipCount);
