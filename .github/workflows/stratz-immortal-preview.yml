@@ -66,11 +66,34 @@ jobs:
           ids = [row["match_id"] for row in _request_json(_api_url("/explorer", {"sql":sql}), logger=logger)["rows"]]
           if len(ids) != 100:
               raise RuntimeError("Insufficient candidate rows")
-          for size in (1, 10, 25, 50, 100):
+          from dotagraph_pipeline import stratz_preview as api
+          import re
+          load = api.json.load
+          def diagnose(response):
+              payload = load(response)
+              for error in payload.get("errors", [])[:2]:
+                  # Only print known public schema terms and failure categories.
+                  words = set("field argument arguments id ids match matches gameversionid gamemode lobbytype didradiantwin actualrank averagerank rank bracket players heroid isradiant int int32 long int64 string list uint64 ulong decimal query invalid value range large small exceeds allowed required provided expected cannot convert parse scalar type has must complexity limit max maximum permitted only authorized access denied private data missing null execution error timeout validation user token not found available api unsupported input format subfields internal exception graphql server resolver database unknown memory overload restricted".split())
+                  print("Diagnostic", [w for w in re.findall("[a-z]+", str(error.get("message", "")).lower()) if w in words][:35])
+              return payload
+          api.json.load = diagnose
+          for label, selection in [
+              ("schema", '__type(name: "Query") { fields { name args { name type { kind name ofType { kind name ofType { name kind ofType { name } } } } } } }'),
+              ("single", f'match(id: {ids[0]}) {{ id gameVersionId rank bracket }}'),
+              ("bulk id", f'matches(ids: [{ids[0]}]) {{ id }}'),
+              ("bulk string", f'matches(ids: ["{ids[0]}"]) {{ id }}'),
+              ("bulk details", f'matches(ids: [{ids[0]}, {ids[1]}]) {{ {api.MATCH_FIELDS} }}'),
+          ]:
               time.sleep(2)
-              print("Requested match count", size, flush=True)
-              rows = fetch_matches(ids[:size], token)
-              print("Complete responses", len(rows), flush=True)
-              counts = verified_immortal_pairs(rows, version)
-              print("Eligible matches", sum(pair.matches for pair in counts.values()) // 25, flush=True)
+              print("Probe", label, flush=True)
+              try:
+                  result = api.query_stratz(selection, token)
+                  if label == "schema":
+                      for row in (result.get("__type") or {}).get("fields", []):
+                          if row["name"] in ("match","matches"):
+                              print(row)
+                  else:
+                      print("Data returned", bool(result.get("match") or result.get("matches")))
+              except RuntimeError as err:
+                  print(str(err))
           PY
