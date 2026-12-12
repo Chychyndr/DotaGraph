@@ -91,6 +91,14 @@ class WorkflowSynchronizationTests(unittest.TestCase):
         self.assertIn("group: dotagraph-production-publication", self.pages)
         self.assertLess(self.pages.index("Refuse superseded builds"), self.pages.index("uses: actions/deploy-pages"))
 
+    def test_pages_browser_checks_gate_upload_and_verify_publication(self) -> None:
+        build, deploy = self.pages.split("  deploy:\n", 1)
+        self.assertIn("http://127.0.0.1:4173/DotaGraph/", build)
+        self.assertLess(build.index("node scripts/verify-live-browser.mjs"), build.index("uses: actions/upload-pages-artifact"))
+        self.assertIn("needs: build", deploy)
+        self.assertIn("needs.deploy.outputs.page_url", deploy)
+        self.assertIn("node scripts/verify-live-browser.mjs", deploy)
+
     def test_refresh_refuses_to_deploy_when_main_moves(self) -> None:
         self.assertIn("Ensure deployment target is current main", self.update)
         self.assertIn("refusing to deploy a stale revision", self.update)

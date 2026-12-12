@@ -105,7 +105,7 @@ jobs:
   build:
     needs: deployment-guard
     if: needs.deployment-guard.outputs.deploy == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - name: Checkout tested revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -141,6 +141,19 @@ jobs:
         run: npm run verify:pages
         env:
           EXPECTED_BUILD_SHA: ${{ env.TARGET_SHA }}
+
+      - name: Verify the exact Pages artifact in Chromium before upload
+        env:
+          SITE_URL: http://127.0.0.1:4173/DotaGraph/
+          EXPECTED_BUILD_SHA: ${{ env.TARGET_SHA }}
+        run: |
+          npx playwright install chromium
+          node_modules/.bin/vite preview --base=/DotaGraph/ --host 127.0.0.1 --port 4173 --strictPort &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 "$SITE_URL" >/dev/null
+          kill -0 "$server"
+          node scripts/verify-live-browser.mjs
 
       - name: Configure Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
