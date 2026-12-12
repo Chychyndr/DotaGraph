@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import tomllib
 from pathlib import Path
 import unittest
 
@@ -26,7 +27,10 @@ class DependencyLockingTests(unittest.TestCase):
         pyproject = (REPO_ROOT / "pipeline" / "pyproject.toml").read_text(
             encoding="utf-8"
         )
-        self.assertIn('requires = ["hatchling==1.32.4"]', pyproject)
+        backend = tomllib.loads(pyproject)["build-system"]
+        self.assertEqual(backend["build-backend"], "hatchling.build")
+        self.assertEqual(len(backend["requires"]), 1)
+        self.assertRegex(backend["requires"][0], r"^hatchling==[0-9]+\.[0-9]+\.[0-9]+$")
 
     def test_ci_uses_locked_dependency_installs(self) -> None:
         ci = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(
