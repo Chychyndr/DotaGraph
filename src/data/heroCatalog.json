@@ -1,7 +1,11 @@
 [
   {
     "slug": "antimage",
-    "name": "Anti-Mage"
+    "name": "Anti-Mage",
+    "aliases": [
+      "am",
+      "wei"
+    ]
   },
   {
     "slug": "axe",
@@ -13,27 +17,50 @@
   },
   {
     "slug": "bloodseeker",
-    "name": "Bloodseeker"
+    "name": "Bloodseeker",
+    "aliases": [
+      "bs"
+    ]
   },
   {
     "slug": "crystal_maiden",
-    "name": "Crystal Maiden"
+    "name": "Crystal Maiden",
+    "aliases": [
+      "cm",
+      "rylai",
+      "wolf"
+    ]
   },
   {
     "slug": "drow_ranger",
-    "name": "Drow Ranger"
+    "name": "Drow Ranger",
+    "aliases": [
+      "Traxex"
+    ]
   },
   {
     "slug": "earthshaker",
-    "name": "Earthshaker"
+    "name": "Earthshaker",
+    "aliases": [
+      "es",
+      "Raigor"
+    ]
   },
   {
     "slug": "juggernaut",
-    "name": "Juggernaut"
+    "name": "Juggernaut",
+    "aliases": [
+      "Yurnero"
+    ]
   },
   {
     "slug": "mirana",
-    "name": "Mirana"
+    "name": "Mirana",
+    "aliases": [
+      "Princess",
+      "Moon",
+      "potm"
+    ]
   },
   {
     "slug": "morphling",
@@ -41,87 +68,162 @@
   },
   {
     "slug": "nevermore",
-    "name": "Shadow Fiend"
+    "name": "Shadow Fiend",
+    "aliases": [
+      "sf",
+      "nevermore"
+    ]
   },
   {
     "slug": "phantom_lancer",
-    "name": "Phantom Lancer"
+    "name": "Phantom Lancer",
+    "aliases": [
+      "pl",
+      "Azwraith"
+    ]
   },
   {
     "slug": "puck",
-    "name": "Puck"
+    "name": "Puck",
+    "aliases": [
+      "Faerie Dragon",
+      "fd"
+    ]
   },
   {
     "slug": "pudge",
-    "name": "Pudge"
+    "name": "Pudge",
+    "aliases": [
+      "Toy Butcher"
+    ]
   },
   {
     "slug": "razor",
-    "name": "Razor"
+    "name": "Razor",
+    "aliases": [
+      "Lightning Revenant"
+    ]
   },
   {
     "slug": "sand_king",
-    "name": "Sand King"
+    "name": "Sand King",
+    "aliases": [
+      "sk",
+      "Crixalis"
+    ]
   },
   {
     "slug": "storm_spirit",
-    "name": "Storm Spirit"
+    "name": "Storm Spirit",
+    "aliases": [
+      "ss",
+      "raijin",
+      "thunderkeg"
+    ]
   },
   {
     "slug": "sven",
-    "name": "Sven"
+    "name": "Sven",
+    "aliases": [
+      "Rogue Knight"
+    ]
   },
   {
     "slug": "tiny",
-    "name": "Tiny"
+    "name": "Tiny",
+    "aliases": [
+      "Stone Giant"
+    ]
   },
   {
     "slug": "vengefulspirit",
-    "name": "Vengeful Spirit"
+    "name": "Vengeful Spirit",
+    "aliases": [
+      "vs",
+      "Shendelzare"
+    ]
   },
   {
     "slug": "windrunner",
-    "name": "Windranger"
+    "name": "Windranger",
+    "aliases": [
+      "wr",
+      "Lyralei"
+    ]
   },
   {
     "slug": "zuus",
-    "name": "Zeus"
+    "name": "Zeus",
+    "aliases": [
+      "Lord of Heaven"
+    ]
   },
   {
     "slug": "kunkka",
-    "name": "Kunkka"
+    "name": "Kunkka",
+    "aliases": [
+      "Admiral"
+    ]
   },
   {
     "slug": "lina",
-    "name": "Lina"
+    "name": "Lina",
+    "aliases": [
+      "slayer"
+    ]
   },
   {
     "slug": "lion",
-    "name": "Lion"
+    "name": "Lion",
+    "aliases": [
+      "Demon Witch"
+    ]
   },
   {
     "slug": "shadow_shaman",
-    "name": "Shadow Shaman"
+    "name": "Shadow Shaman",
+    "aliases": [
+      "ss",
+      "Rhasta"
+    ]
   },
   {
     "slug": "slardar",
-    "name": "Slardar"
+    "name": "Slardar",
+    "aliases": [
+      "Slithereen Guard"
+    ]
   },
   {
     "slug": "tidehunter",
-    "name": "Tidehunter"
+    "name": "Tidehunter",
+    "aliases": [
+      "th",
+      "Leviathan"
+    ]
   },
   {
     "slug": "witch_doctor",
-    "name": "Witch Doctor"
+    "name": "Witch Doctor",
+    "aliases": [
+      "wd",
+      "Zharvakko"
+    ]
   },
   {
     "slug": "lich",
-    "name": "Lich"
+    "name": "Lich",
+    "aliases": [
+      "Ethreain"
+    ]
   },
   {
     "slug": "riki",
-    "name": "Riki"
+    "name": "Riki",
+    "aliases": [
+      "Stealth Assassin",
+      "sa"
+    ]
   },
   {
     "slug": "enigma",
@@ -129,47 +231,89 @@
   },
   {
     "slug": "tinker",
-    "name": "Tinker"
+    "name": "Tinker",
+    "aliases": [
+      "Boush"
+    ]
   },
   {
     "slug": "sniper",
-    "name": "Sniper"
+    "name": "Sniper",
+    "aliases": [
+      "Kardel Sharpeye"
+    ]
   },
   {
     "slug": "necrolyte",
-    "name": "Necrophos"
+    "name": "Necrophos",
+    "aliases": [
+      "Rotundjere"
+    ]
   },
   {
     "slug": "warlock",
-    "name": "Warlock"
+    "name": "Warlock",
+    "aliases": [
+      "wl",
+      "Demnok Lannik"
+    ]
   },
   {
     "slug": "beastmaster",
-    "name": "Beastmaster"
+    "name": "Beastmaster",
+    "aliases": [
+      "bm"
+    ]
   },
   {
     "slug": "queenofpain",
-    "name": "Queen of Pain"
+    "name": "Queen of Pain",
+    "aliases": [
+      "qop",
+      "Akasha"
+    ]
   },
   {
     "slug": "venomancer",
-    "name": "Venomancer"
+    "name": "Venomancer",
+    "aliases": [
+      "Lesale"
+    ]
   },
   {
     "slug": "faceless_void",
-    "name": "Faceless Void"
+    "name": "Faceless Void",
+    "aliases": [
+      "fv"
+    ]
   },
   {
     "slug": "skeleton_king",
-    "name": "Wraith King"
+    "name": "Wraith King",
+    "aliases": [
+      "sk",
+      "snk",
+      "wk",
+      "skeleton",
+      "one true king",
+      "Ostarion"
+    ]
   },
   {
     "slug": "death_prophet",
-    "name": "Death Prophet"
+    "name": "Death Prophet",
+    "aliases": [
+      "dp",
+      "Krobelus"
+    ]
   },
   {
     "slug": "phantom_assassin",
-    "name": "Phantom Assassin"
+    "name": "Phantom Assassin",
+    "aliases": [
+      "pa",
+      "mortred"
+    ]
   },
   {
     "slug": "pugna",
@@ -177,19 +321,34 @@
   },
   {
     "slug": "templar_assassin",
-    "name": "Templar Assassin"
+    "name": "Templar Assassin",
+    "aliases": [
+      "ta",
+      "Lanaya"
+    ]
   },
   {
     "slug": "viper",
-    "name": "Viper"
+    "name": "Viper",
+    "aliases": [
+      "Netherdrake"
+    ]
   },
   {
     "slug": "luna",
-    "name": "Luna"
+    "name": "Luna",
+    "aliases": [
+      "Moon Rider"
+    ]
   },
   {
     "slug": "dragon_knight",
-    "name": "Dragon Knight"
+    "name": "Dragon Knight",
+    "aliases": [
+      "dk",
+      "davion",
+      "dragon's blood"
+    ]
   },
   {
     "slug": "dazzle",
@@ -197,23 +356,41 @@
   },
   {
     "slug": "rattletrap",
-    "name": "Clockwerk"
+    "name": "Clockwerk",
+    "aliases": [
+      "Rattletrap",
+      "cw"
+    ]
   },
   {
     "slug": "leshrac",
-    "name": "Leshrac"
+    "name": "Leshrac",
+    "aliases": [
+      "ts"
+    ]
   },
   {
     "slug": "furion",
-    "name": "Nature's Prophet"
+    "name": "Nature's Prophet",
+    "aliases": [
+      "np"
+    ]
   },
   {
     "slug": "life_stealer",
-    "name": "Lifestealer"
+    "name": "Lifestealer",
+    "aliases": [
+      "ls",
+      "Naix"
+    ]
   },
   {
     "slug": "dark_seer",
-    "name": "Dark Seer"
+    "name": "Dark Seer",
+    "aliases": [
+      "ds",
+      "Ishkafel"
+    ]
   },
   {
     "slug": "clinkz",
@@ -221,11 +398,17 @@
   },
   {
     "slug": "omniknight",
-    "name": "Omniknight"
+    "name": "Omniknight",
+    "aliases": [
+      "Purist Thunderwrath"
+    ]
   },
   {
     "slug": "enchantress",
-    "name": "Enchantress"
+    "name": "Enchantress",
+    "aliases": [
+      "Aiushtha"
+    ]
   },
   {
     "slug": "huskar",
@@ -233,95 +416,176 @@
   },
   {
     "slug": "night_stalker",
-    "name": "Night Stalker"
+    "name": "Night Stalker",
+    "aliases": [
+      "ns",
+      "Balanar"
+    ]
   },
   {
     "slug": "broodmother",
-    "name": "Broodmother"
+    "name": "Broodmother",
+    "aliases": [
+      "bm",
+      "Arachnia",
+      "spider"
+    ]
   },
   {
     "slug": "bounty_hunter",
-    "name": "Bounty Hunter"
+    "name": "Bounty Hunter",
+    "aliases": [
+      "bh"
+    ]
   },
   {
     "slug": "weaver",
-    "name": "Weaver"
+    "name": "Weaver",
+    "aliases": [
+      "nw",
+      "Skitskurr"
+    ]
   },
   {
     "slug": "jakiro",
-    "name": "Jakiro"
+    "name": "Jakiro",
+    "aliases": [
+      "thd",
+      "twin headed dragon"
+    ]
   },
   {
     "slug": "batrider",
-    "name": "Batrider"
+    "name": "Batrider",
+    "aliases": [
+      "br"
+    ]
   },
   {
     "slug": "chen",
-    "name": "Chen"
+    "name": "Chen",
+    "aliases": [
+      "Holy Knight"
+    ]
   },
   {
     "slug": "spectre",
-    "name": "Spectre"
+    "name": "Spectre",
+    "aliases": [
+      "Mercurial"
+    ]
   },
   {
     "slug": "ancient_apparition",
-    "name": "Ancient Apparition"
+    "name": "Ancient Apparition",
+    "aliases": [
+      "aa"
+    ]
   },
   {
     "slug": "doom_bringer",
-    "name": "Doom"
+    "name": "Doom",
+    "aliases": [
+      "db"
+    ]
   },
   {
     "slug": "ursa",
-    "name": "Ursa"
+    "name": "Ursa",
+    "aliases": [
+      "Ulfsaar"
+    ]
   },
   {
     "slug": "spirit_breaker",
-    "name": "Spirit Breaker"
+    "name": "Spirit Breaker",
+    "aliases": [
+      "sb",
+      "Barathrum"
+    ]
   },
   {
     "slug": "gyrocopter",
-    "name": "Gyrocopter"
+    "name": "Gyrocopter",
+    "aliases": [
+      "Aurel"
+    ]
   },
   {
     "slug": "alchemist",
-    "name": "Alchemist"
+    "name": "Alchemist",
+    "aliases": [
+      "Razzil"
+    ]
   },
   {
     "slug": "invoker",
-    "name": "Invoker"
+    "name": "Invoker",
+    "aliases": [
+      "kid"
+    ]
   },
   {
     "slug": "silencer",
-    "name": "Silencer"
+    "name": "Silencer",
+    "aliases": [
+      "Nortrom"
+    ]
   },
   {
     "slug": "obsidian_destroyer",
-    "name": "Outworld Devourer"
+    "name": "Outworld Devourer",
+    "aliases": [
+      "od",
+      "Harbinger"
+    ]
   },
   {
     "slug": "lycan",
-    "name": "Lycan"
+    "name": "Lycan",
+    "aliases": [
+      "Banehallow",
+      "wolf"
+    ]
   },
   {
     "slug": "brewmaster",
-    "name": "Brewmaster"
+    "name": "Brewmaster",
+    "aliases": [
+      "bm",
+      "Mangix"
+    ]
   },
   {
     "slug": "shadow_demon",
-    "name": "Shadow Demon"
+    "name": "Shadow Demon",
+    "aliases": [
+      "sd"
+    ]
   },
   {
     "slug": "lone_druid",
-    "name": "Lone Druid"
+    "name": "Lone Druid",
+    "aliases": [
+      "ld",
+      "bear",
+      "Sylla"
+    ]
   },
   {
     "slug": "chaos_knight",
-    "name": "Chaos Knight"
+    "name": "Chaos Knight",
+    "aliases": [
+      "ck"
+    ]
   },
   {
     "slug": "meepo",
-    "name": "Meepo"
+    "name": "Meepo",
+    "aliases": [
+      "geomancer",
+      "meepwn"
+    ]
   },
   {
     "slug": "treant",
@@ -329,163 +593,320 @@
   },
   {
     "slug": "ogre_magi",
-    "name": "Ogre Magi"
+    "name": "Ogre Magi",
+    "aliases": [
+      "om"
+    ]
   },
   {
     "slug": "undying",
-    "name": "Undying"
+    "name": "Undying",
+    "aliases": [
+      "Dirge"
+    ]
   },
   {
     "slug": "rubick",
-    "name": "Rubick"
+    "name": "Rubick",
+    "aliases": [
+      "rubick"
+    ]
   },
   {
     "slug": "disruptor",
-    "name": "Disruptor"
+    "name": "Disruptor",
+    "aliases": [
+      "disruptor"
+    ]
   },
   {
     "slug": "nyx_assassin",
-    "name": "Nyx Assassin"
+    "name": "Nyx Assassin",
+    "aliases": [
+      "na"
+    ]
   },
   {
     "slug": "naga_siren",
-    "name": "Naga Siren"
+    "name": "Naga Siren",
+    "aliases": [
+      "naga",
+      "Slithice"
+    ]
   },
   {
     "slug": "keeper_of_the_light",
-    "name": "Keeper of the Light"
+    "name": "Keeper of the Light",
+    "aliases": [
+      "keeper",
+      "ezalor",
+      "kotl"
+    ]
   },
   {
     "slug": "wisp",
-    "name": "Io"
+    "name": "Io",
+    "aliases": [
+      "wisp"
+    ]
   },
   {
     "slug": "visage",
-    "name": "Visage"
+    "name": "Visage",
+    "aliases": [
+      "visage",
+      "Necrolic"
+    ]
   },
   {
     "slug": "slark",
-    "name": "Slark"
+    "name": "Slark",
+    "aliases": [
+      "slark"
+    ]
   },
   {
     "slug": "medusa",
-    "name": "Medusa"
+    "name": "Medusa",
+    "aliases": [
+      "medusa",
+      "gorgon"
+    ]
   },
   {
     "slug": "troll_warlord",
-    "name": "Troll Warlord"
+    "name": "Troll Warlord",
+    "aliases": [
+      "troll",
+      "jahrakal"
+    ]
   },
   {
     "slug": "centaur",
-    "name": "Centaur Warrunner"
+    "name": "Centaur Warrunner",
+    "aliases": [
+      "centaur"
+    ]
   },
   {
     "slug": "magnataur",
-    "name": "Magnus"
+    "name": "Magnus",
+    "aliases": [
+      "magnataur",
+      "magnus"
+    ]
   },
   {
     "slug": "shredder",
-    "name": "Timbersaw"
+    "name": "Timbersaw",
+    "aliases": [
+      "Rizzrack",
+      "Shredder",
+      "Timbersaw"
+    ]
   },
   {
     "slug": "bristleback",
-    "name": "Bristleback"
+    "name": "Bristleback",
+    "aliases": [
+      "Rigwarl",
+      "bb"
+    ]
   },
   {
     "slug": "tusk",
-    "name": "Tusk"
+    "name": "Tusk",
+    "aliases": [
+      "Tuskarr",
+      "Ymir"
+    ]
   },
   {
     "slug": "skywrath_mage",
-    "name": "Skywrath Mage"
+    "name": "Skywrath Mage",
+    "aliases": [
+      "dragonus",
+      "sm",
+      "Dragonus"
+    ]
   },
   {
     "slug": "abaddon",
-    "name": "Abaddon"
+    "name": "Abaddon",
+    "aliases": [
+      "Abaddon"
+    ]
   },
   {
     "slug": "elder_titan",
-    "name": "Elder Titan"
+    "name": "Elder Titan",
+    "aliases": [
+      "TC",
+      "Cairne",
+      "et"
+    ]
   },
   {
     "slug": "legion_commander",
-    "name": "Legion Commander"
+    "name": "Legion Commander",
+    "aliases": [
+      "Tresdin",
+      "Legion",
+      "lc"
+    ]
   },
   {
     "slug": "techies",
-    "name": "Techies"
+    "name": "Techies",
+    "aliases": [
+      "Squee",
+      "Spleen",
+      "Spoon"
+    ]
   },
   {
     "slug": "ember_spirit",
-    "name": "Ember Spirit"
+    "name": "Ember Spirit",
+    "aliases": [
+      "Xin",
+      "Ember",
+      "es"
+    ]
   },
   {
     "slug": "earth_spirit",
-    "name": "Earth Spirit"
+    "name": "Earth Spirit",
+    "aliases": [
+      "es",
+      "Kaolin",
+      "Earth"
+    ]
   },
   {
     "slug": "abyssal_underlord",
-    "name": "Underlord"
+    "name": "Underlord",
+    "aliases": [
+      "PitLord",
+      "Azgalor",
+      "ul"
+    ]
   },
   {
     "slug": "terrorblade",
-    "name": "Terrorblade"
+    "name": "Terrorblade",
+    "aliases": [
+      "tb"
+    ]
   },
   {
     "slug": "phoenix",
-    "name": "Phoenix"
+    "name": "Phoenix",
+    "aliases": [
+      "ph"
+    ]
   },
   {
     "slug": "oracle",
-    "name": "Oracle"
+    "name": "Oracle",
+    "aliases": [
+      "ora",
+      "Nerif"
+    ]
   },
   {
     "slug": "winter_wyvern",
-    "name": "Winter Wyvern"
+    "name": "Winter Wyvern",
+    "aliases": [
+      "ww",
+      "Auroth"
+    ]
   },
   {
     "slug": "arc_warden",
-    "name": "Arc Warden"
+    "name": "Arc Warden",
+    "aliases": [
+      "zet",
+      "aw"
+    ]
   },
   {
     "slug": "monkey_king",
-    "name": "Monkey King"
+    "name": "Monkey King",
+    "aliases": [
+      "mk",
+      "Sun Wukong"
+    ]
   },
   {
     "slug": "dark_willow",
-    "name": "Dark Willow"
+    "name": "Dark Willow",
+    "aliases": [
+      "dw",
+      "Mireska"
+    ]
   },
   {
     "slug": "pangolier",
-    "name": "Pangolier"
+    "name": "Pangolier",
+    "aliases": [
+      "ar"
+    ]
   },
   {
     "slug": "grimstroke",
-    "name": "Grimstroke"
+    "name": "Grimstroke",
+    "aliases": [
+      "gs"
+    ]
   },
   {
     "slug": "hoodwink",
-    "name": "Hoodwink"
+    "name": "Hoodwink",
+    "aliases": [
+      "squirrel",
+      "hw"
+    ]
   },
   {
     "slug": "void_spirit",
-    "name": "Void Spirit"
+    "name": "Void Spirit",
+    "aliases": [
+      "Void",
+      "VS",
+      "Inai"
+    ]
   },
   {
     "slug": "snapfire",
-    "name": "Snapfire"
+    "name": "Snapfire",
+    "aliases": [
+      "snap",
+      "mortimer"
+    ]
   },
   {
     "slug": "mars",
-    "name": "Mars"
+    "name": "Mars",
+    "aliases": [
+      "mars"
+    ]
   },
   {
     "slug": "ringmaster",
-    "name": "Ringmaster"
+    "name": "Ringmaster",
+    "aliases": [
+      "rm",
+      "marionetto",
+      "cogliostro"
+    ]
   },
   {
     "slug": "dawnbreaker",
-    "name": "Dawnbreaker"
+    "name": "Dawnbreaker",
+    "aliases": [
+      "Dawnbreaker",
+      "Valora"
+    ]
   },
   {
     "slug": "marci",
@@ -493,7 +914,10 @@
   },
   {
     "slug": "primal_beast",
-    "name": "Primal Beast"
+    "name": "Primal Beast",
+    "aliases": [
+      "pb"
+    ]
   },
   {
     "slug": "muerta",
@@ -501,11 +925,18 @@
   },
   {
     "slug": "kez",
-    "name": "Kez"
+    "name": "Kez",
+    "aliases": [
+      "bird samurai",
+      "kestrel"
+    ]
   },
   {
     "slug": "largo",
-    "name": "Largo"
+    "name": "Largo",
+    "aliases": [
+      "bard_frog"
+    ]
   },
   {
     "slug": "bex",

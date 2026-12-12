@@ -41,11 +41,11 @@ Dependabot opens monthly maintenance PRs for compatible npm and uv versions and 
 4. The workflow checks out the exact tested SHA.
 5. Vite builds with `base=/DotaGraph/`.
 6. The compiled artifact is tagged with the exact Git commit SHA.
-7. The artifact is validated and deployed.
+7. Chromium checks the compiled site under the production base path before upload. A mismatch stops the deployment and leaves the previous site in place.
 8. A fresh Chromium browser opens the public canonical URL.
 9. Chromium checks the exact build SHA, patch, generation timestamp and rendered hero count. A failed live check reports a deployment failure. It does not roll back an already published Pages artifact.
 
-CI and post-deployment verification run Playwright on GitHub's Ubuntu 26.04 image. The jobs use the image's system libraries and download the Chromium build selected by the locked Playwright version.
+CI and both browser checks run Playwright on GitHub's Ubuntu 26.04 image. The jobs use the image's system libraries and download the Chromium build selected by the locked Playwright version.
 
 ## Why the build marker matters
 
