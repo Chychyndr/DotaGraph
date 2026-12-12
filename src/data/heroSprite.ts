@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 
 import heroAtlasGeometry from "./heroAtlasGeometry.json";
-import heroCatalog from "./heroCatalog.json";
+import heroCatalog from "./heroCatalog.json" with { type: "json" };
 
 export const HERO_ATLAS_COLUMNS = heroAtlasGeometry.columns;
 export const HERO_ATLAS_ROWS = Math.ceil(heroCatalog.length / HERO_ATLAS_COLUMNS);

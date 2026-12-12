@@ -27,10 +27,10 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: main
 
@@ -39,11 +39,11 @@ jobs:
         shell: bash
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13"
 
-      - uses: astral-sh/setup-uv@v10.2.0
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           enable-cache: true
 
@@ -125,7 +125,7 @@ jobs:
 
       - name: Upload pipeline debug log
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: current-data-debug-${{ github.run_id }}
           path: artifacts/pipeline/*.log
@@ -138,6 +138,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$(git rev-parse HEAD)" ]; then
+            echo "main moved during collection. Leave production unchanged and retry on the next run." >&2
+            exit 1
+          fi
           if git ls-files --error-unmatch public/data/current-matchups.json >/dev/null 2>&1 \
             && git diff --quiet -- public/data/current-matchups.json src/data/heroCatalog.json pipeline/data/opendota_hero_ids.json; then
             echo "Current matchup bundle is unchanged."
@@ -215,6 +219,14 @@ jobs:
           PR_URL: ${{ steps.publish.outputs.pr_url }}
           REFRESH_SHA: ${{ steps.publish.outputs.sha }}
         run: |
+          SOURCE_SHA="${{ steps.source.outputs.sha }}"
+          if [ -z "$SOURCE_SHA" ] || [ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$SOURCE_SHA" ]; then
+            echo "main moved during data CI. Closing the superseded data PR." >&2
+            gh pr close "$PR_URL" --repo "$GITHUB_REPOSITORY"
+            exit 1
+          fi
+          uv run --locked --project pipeline python -m dotagraph_pipeline.sync_hero_roster --check
+          uv run --locked --project pipeline python -m dotagraph_pipeline.generate_current_bundle --check-scope
           gh pr merge "$PR_URL" \
             --repo "$GITHUB_REPOSITORY" \
             --merge \
@@ -261,7 +273,7 @@ jobs:
           fi
 
           echo "sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
-          echo "Deployment target: `$TARGET_SHA`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Deployment target: $TARGET_SHA" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Ensure deployment target is current main
         if: steps.target.outputs.sha != ''
@@ -282,14 +294,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TARGET_SHA: ${{ steps.target.outputs.sha }}
         run: |
-          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref main
+          EVENT=push
+          if [ "${{ steps.publish.outputs.changed }}" = "true" ]; then
+            EVENT=workflow_dispatch
+            gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref main
+          fi
 
           RUN_ID=""
           for attempt in {1..30}; do
             RUN_ID="$(gh run list \
               --repo "$GITHUB_REPOSITORY" \
               --workflow ci.yml \
-              --event workflow_dispatch \
+              --event "$EVENT" \
               --limit 20 \
               --json databaseId,headSha \
               --jq ".[] | select(.headSha == \"$TARGET_SHA\") | .databaseId" \
@@ -347,6 +363,6 @@ jobs:
             echo
             echo "## Deployment synchronization"
             echo
-            echo "- Main CI: passed for `$TARGET_SHA`"
-            echo "- Pages + live Chromium verification: passed for `$TARGET_SHA`"
+            echo "- Main CI: passed for $TARGET_SHA"
+            echo "- Pages + live Chromium verification: passed for $TARGET_SHA"
           } >> "$GITHUB_STEP_SUMMARY"

@@ -17,7 +17,7 @@ Completed:
 
 - deterministic SVG renderer retained after the Sigma.js + Graphology spike;
 - source-anchored, collision-aware win-rate labels;
-- full 127-hero density validation;
+- full-roster density validation;
 - responsive viewport and accessibility hardening;
 - stable single-graph focus framing with desktop card-space translation and compact reframe;
 - single local hero portrait atlas with explicit failure fallback;
@@ -49,7 +49,7 @@ Implemented in #28 / PR #29:
 - validation;
 - deterministic data-driven layout;
 - current-patch generated bundle;
-- 12-hour GitHub Actions refresh;
+- 12-hour GitHub Actions refresh with numbered and lettered patch detection, roster updates and validated publication;
 - static runtime loading from `public/data/current-matchups.json`;
 - source/provenance metadata;
 - progressive matchup source/provenance disclosure;
@@ -58,9 +58,8 @@ Implemented in #28 / PR #29:
 
 ## Next data work
 
-- add STRATZ compatible detail observations;
-- add manually/provider-compatibly sourced DOTABUFF and Dota2ProTracker evidence where useful;
-- detect numbered and lettered releases from Valve patch-list metadata and OpenDota dotaconstants during refresh; use a conservative observation boundary when exact rollout time is unavailable.
+- verify substantial exact-patch STRATZ coverage in production (#156);
+- add manually/provider-compatibly sourced DOTABUFF and Dota2ProTracker evidence where useful.
 
 ## Reviewed explanations
 

@@ -15,6 +15,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
@@ -30,6 +31,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (
+        github.event.workflow_run.event == 'push' &&
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.head_branch == 'main'
       )
@@ -37,8 +39,21 @@ jobs:
     outputs:
       deploy: ${{ steps.guard.outputs.deploy }}
     steps:
+      - name: Require current main and successful CI before checkout
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$TARGET_SHA" = "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            test "$GITHUB_REF" = refs/heads/main
+            result="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main \
+              --commit "$TARGET_SHA" --limit 20 --json event,conclusion \
+              --jq '[.[] | select(.event == "push" or .event == "workflow_dispatch")][0].conclusion')"
+            test "$result" = success
+          fi
       - name: Checkout tested revision
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ env.TARGET_SHA }}
           fetch-depth: 2
@@ -79,7 +94,7 @@ jobs:
             {
               echo "## Pages deployment deferred"
               echo
-              echo "Commit `$TARGET_SHA` changes data-sensitive code."
+              echo "Commit $TARGET_SHA changes data-sensitive code."
               echo "The current-data workflow must regenerate/validate the production bundle and explicitly deploy the resulting exact SHA."
             } >> "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -93,22 +108,25 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout tested revision
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ env.TARGET_SHA }}
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "22"
 
       - run: npm ci
+      - name: Read patch for portrait cache
+        id: portraits
+        run: node -e "require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, 'patch=' + require('./public/data/current-matchups.json').patch + '\n')"
       - name: Cache generated hero atlas
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             public/assets/heroes-atlas.webp
             public/assets/heroes-atlas.manifest.json
-          key: hero-atlas-${{ hashFiles('src/data/heroCatalog.json', 'scripts/generate-hero-atlas.mjs') }}
+          key: hero-atlas-${{ steps.portraits.outputs.patch }}-${{ hashFiles('src/data/heroAtlasGeometry.json', 'src/data/heroCatalog.json', 'scripts/generate-hero-atlas.mjs') }}
 
       - run: npm run typecheck
       - run: npm test
@@ -125,17 +143,21 @@ jobs:
           EXPECTED_BUILD_SHA: ${{ env.TARGET_SHA }}
 
       - name: Configure Pages
-        uses: actions/configure-pages@v6
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
 
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v5
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         with:
           path: dist
 
   deploy:
     runs-on: ubuntu-latest
     needs: build
+    concurrency:
+      group: dotagraph-production-publication
+      cancel-in-progress: false
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
@@ -144,20 +166,24 @@ jobs:
     outputs:
       page_url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Refuse superseded builds before publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$TARGET_SHA" = "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
       - name: Deploy tested artifact
         id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
 
   verify-live:
     runs-on: ubuntu-26.04
     needs: deploy
     steps:
       - name: Checkout tested revision
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ env.TARGET_SHA }}
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "22"
 
@@ -173,7 +199,7 @@ jobs:
 
       - name: Upload live verification screenshot
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: dotagraph-live-verification
           path: artifacts/live-site
