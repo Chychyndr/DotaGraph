@@ -654,7 +654,7 @@ def collect_stratz_history(
         return previous
 
     requested_end = end_epoch
-    end_epoch = min(end_epoch, start_epoch + 10800)
+    end_epoch = max(start_epoch, min(end_epoch, start_epoch + 10800))
     version = game_version_id(scope.patch, token)
     if previous and previous["gameVersionId"] != version:
         raise RuntimeError("STRATZ game version changed without a patch change.")
@@ -691,10 +691,16 @@ def collect_stratz_history(
     # their exact cohort and fail closed if OpenDota changed it. Counts are added
     # only when the entire cohort is verified, so retries cannot double count.
     if queued:
-        retry = queued[:16]
+        retry = []
+        retry_size = 0
+        for cohort in queued[:16]:
+            if retry_size + cohort[1] > STRATZ_CANDIDATE_LIMIT:
+                break
+            retry.append(cohort)
+            retry_size += cohort[1]
         seconds = ", ".join(str(row[0]) for row in retry)
         rows = _stratz_candidates(
-            f"start_time IN ({seconds})", sum(row[1] for row in retry),
+            f"start_time IN ({seconds})", retry_size,
             scope=scope, logger=logger,
         )
         log_event(logger, "stratz_pending_retry_start", cohorts=len(retry), queuedCohorts=len(queued))
@@ -724,12 +730,21 @@ def collect_stratz_history(
 
     ordered = []
     if not deferred and start_epoch < end_epoch and time.monotonic() < deadline:
-        ordered = [
-            (match_id, started) for match_id, started in _stratz_candidates(
-                f"start_time >= {start_epoch} AND start_time < {end_epoch}", limit,
-                scope=scope, logger=logger,
-            ) if start_epoch <= started < end_epoch
-        ]
+        try:
+            ordered = [
+                (match_id, started) for match_id, started in _stratz_candidates(
+                    f"start_time >= {start_epoch} AND start_time < {end_epoch}", limit,
+                    scope=scope, logger=logger,
+                ) if start_epoch <= started < end_epoch
+            ]
+        except (RuntimeError, OSError, ValueError, TypeError) as exc:
+            if not classified:
+                raise
+            # Retain cohorts resolved earlier in this run if the next
+            # discovery request fails, without advancing the scan frontier.
+            end_epoch = start_epoch
+            deferred = True
+            log_event(logger, "stratz_interval_deferred", level=logging.WARNING, detail=str(exc))
         if len(ordered) > limit:
             end_epoch = ordered[limit][1]
             if end_epoch <= start_epoch:
@@ -747,6 +762,7 @@ def collect_stratz_history(
     log_event(logger, "stratz_collection_start", recent=recent, candidateCount=len(ordered),
               queuedCohorts=len(queued))
     next_progress = 25
+    retried_classifications = classified
     while processed < len(ordered):
         if processed and time.monotonic() >= deadline:
             if recent:
@@ -776,8 +792,8 @@ def collect_stratz_history(
         processed = stop
         if processed >= next_progress or processed == len(ordered):
             log_event(logger, "stratz_collection_progress", recent=recent,
-                      processed=processed, total=len(ordered), verified=classified,
-                      immortalMatches=accepted, pending=pending if recent else sum(row[1] for row in queued))
+                      processed=processed, total=len(ordered), verified=classified - retried_classifications,
+                      retriedClassifications=retried_classifications, immortalMatches=accepted, pending=pending if recent else sum(row[1] for row in queued))
             next_progress = (processed // 25 + 1) * 25
 
     total_matches = (previous["matchCount"] if previous else 0) + accepted
@@ -790,7 +806,8 @@ def collect_stratz_history(
         candidateCount=processed if recent else classified,
         returnedMatchCount=classified, pendingCount=pending_count,
         newImmortalMatches=accepted, totalImmortalMatches=total_matches,
-        processedThrough=_iso_from_epoch(end_epoch), backlogSeconds=backlog,
+        processedThrough=_iso_from_epoch(end_epoch), completeThrough=_iso_from_epoch(complete_through),
+        scanBacklogSeconds=max(0, requested_end - end_epoch), backlogSeconds=backlog,
     )
     return {
         "patch": scope.patch,
@@ -802,6 +819,7 @@ def collect_stratz_history(
         "indexing": bool(queued),
         "candidateCount": (previous.get("candidateCount", 0) if previous else 0) + (processed if recent else classified),
         "backlogSeconds": backlog,
+        "scanBacklogSeconds": max(0, requested_end - end_epoch),
         "start": previous["start"] if previous else start_epoch,
         "endExclusive": end_epoch,
         "collectedAt": collected_at,
