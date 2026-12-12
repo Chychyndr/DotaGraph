@@ -13,6 +13,7 @@ from urllib.error import HTTPError
 
 from dotagraph_pipeline.generate_current_bundle import (
     _ensure_layout_neighbors,
+    _fetch_range,
     _normalize_immortal_pairs,
     _normalize_pairs,
     _normalize_rank_pairs,
@@ -85,6 +86,61 @@ class CurrentBundleTests(unittest.TestCase):
 
         self.assertEqual(payload, {"ok": True})
         sleep.assert_called_once_with(120.0)
+
+    def test_rate_limit_without_retry_hint_waits_a_minute(self) -> None:
+        url = "https://api.opendota.com/api/explorer"
+        error = HTTPError(url, 429, "Too Many Requests", {}, BytesIO(b'{}'))
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status = 200
+        response.read.return_value = b'{"ok": true}'
+        with (
+            patch("dotagraph_pipeline.generate_current_bundle.urlopen", side_effect=[error, response]),
+            patch("dotagraph_pipeline.generate_current_bundle.time.sleep") as sleep,
+        ):
+            self.assertEqual(_request_json(url, logger=logging.getLogger("test"), attempts=2), {"ok": True})
+        sleep.assert_called_once_with(60.0)
+
+    def test_explorer_database_busy_retries_with_cooldown(self) -> None:
+        url = "https://api.opendota.com/api/explorer"
+        error = HTTPError(url, 400, "Bad Request", {},
+                          BytesIO(b'{"err":"error: sorry, too many clients already","rows":[]}'))
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status = 200
+        response.read.return_value = b'{"rows":[]}'
+        with (
+            patch("dotagraph_pipeline.generate_current_bundle.urlopen", side_effect=[error, response]),
+            patch("dotagraph_pipeline.generate_current_bundle.time.sleep") as sleep,
+        ):
+            self.assertEqual(_request_json(url, logger=logging.getLogger("test"), attempts=2), {"rows": []})
+        sleep.assert_called_once_with(60.0)
+
+    def test_explorer_bad_query_is_not_retried(self) -> None:
+        url = "https://api.opendota.com/api/explorer"
+        error = HTTPError(url, 400, "Bad Request", {}, BytesIO(b'{"err":"invalid SQL"}'))
+        with (
+            patch("dotagraph_pipeline.generate_current_bundle.urlopen", side_effect=error) as request,
+            patch("dotagraph_pipeline.generate_current_bundle.time.sleep") as sleep,
+            self.assertRaisesRegex(RuntimeError, "invalid SQL"),
+        ):
+            _request_json(url, logger=logging.getLogger("test"), attempts=2)
+        request.assert_called_once()
+        sleep.assert_not_called()
+
+    def test_timeout_splits_two_hour_window(self) -> None:
+        with patch("dotagraph_pipeline.generate_current_bundle._request_json",
+                   side_effect=[RuntimeError("Query read timeout"), {"rows": [{"part": 1}]}, {"rows": [{"part": 2}]}]) as request:
+            self.assertEqual(_fetch_range(0, 7200, logger=configure_logging()),
+                             [{"part": 1}, {"part": 2}])
+        self.assertEqual(request.call_count, 3)
+
+    def test_unknown_hero_fails_before_aggregation(self) -> None:
+        repo_root = Path(__file__).resolve().parents[2]
+        rows = [dict(self.production_pair_rows()[0], dire_hero_id=999999)]
+        with patch("dotagraph_pipeline.generate_current_bundle._fetch_pair_rows", return_value=rows):
+            with self.assertRaisesRegex(RuntimeError, "unregistered hero IDs.*999999"):
+                generate(repo_root, now=datetime(2026, 11, 20, tzinfo=timezone.utc), logger=configure_logging())
 
     def test_normalize_pairs_merges_radiant_and_dire(self) -> None:
         rows = [
@@ -253,7 +309,9 @@ class CurrentBundleTests(unittest.TestCase):
         ):
             self.assertEqual(metrics[key], measured[key])
 
-        self.assertEqual(metrics["coveredNodeCount"], 127)
+        catalog = json.loads((repo_root / "src/data/heroCatalog.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(positions), {hero["slug"] for hero in catalog})
+        self.assertEqual(metrics["coveredNodeCount"], len(catalog))
         self.assertEqual(metrics["isolatedNodeCount"], 0)
         self.assertGreaterEqual(metrics["minimumNodeDistance"], 67.0)
         self.assertGreaterEqual(metrics["medianNearestNodeDistance"], 67.0)
@@ -323,8 +381,9 @@ class CurrentBundleTests(unittest.TestCase):
         self.assertEqual(comparison["divinePlus"]["sampleSize"], 400)
         self.assertAlmostEqual(comparison["divinePlus"]["sourceWinRate"], 0.65)
         self.assertEqual(payload["provenance"]["headlineSource"], "OpenDota")
-        self.assertEqual(payload["coverage"]["catalogHeroCount"], 127)
-        self.assertEqual(len(payload["positions"]), 127)
+        catalog = json.loads((repo_root / "src/data/heroCatalog.json").read_text(encoding="utf-8"))
+        self.assertEqual(payload["coverage"]["catalogHeroCount"], len(catalog))
+        self.assertEqual(set(payload["positions"]), {hero["slug"] for hero in catalog})
 
         relationships = payload["relationships"]
         relationship = next(
