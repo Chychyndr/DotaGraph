@@ -25,12 +25,12 @@ from .layout import (
 from .logging_utils import configure_logging, log_event
 from .ranking import PairObservation, RankedRelationship, hero_totals, rank_relationships
 
-from .stratz_preview import aggregate_immortal_pairs, fetch_matches, game_version_id
+from .stratz_preview import verified_immortal_pairs, fetch_matches, game_version_id
 
 
 OPENDOTA_BASE_URL = "https://api.opendota.com/api"
 USER_AGENT = "DotaGraph/0.1 (+https://github.com/Chychyndr/DotaGraph)"
-MIN_QUERY_SECONDS = 6 * 60 * 60
+MIN_QUERY_SECONDS = 60 * 60
 QUERY_CHUNK_SECONDS = 24 * 60 * 60
 MAX_RETRY_DELAY_SECONDS = 120
 MAX_LAYOUT_NEAREST_DISTANCE = 96.0
@@ -97,6 +97,11 @@ def _request_json(
         except HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace")
             suggested_retry_seconds = _retry_after_seconds(body, exc.headers)
+            explorer_busy = (exc.code == 400 and url.startswith(OPENDOTA_BASE_URL + "/explorer")
+                             and "too many clients already" in body.lower())
+            if exc.code == 429 or explorer_busy:
+                # A minute-level limit or exhausted database pool needs a cooldown.
+                suggested_retry_seconds = max(60.0, suggested_retry_seconds or 0.0)
             last_error = RuntimeError(
                 f"OpenDota HTTP {exc.code}: {body[:2000]}"
             )
@@ -110,7 +115,9 @@ def _request_json(
                 retryAfterSeconds=suggested_retry_seconds,
                 elapsedSeconds=round(time.monotonic() - started, 3),
             )
-            if exc.code != 429 and not 500 <= exc.code < 600:
+            if (exc.code == 429 or explorer_busy) and suggested_retry_seconds > MAX_RETRY_DELAY_SECONDS:
+                raise RuntimeError("Provider requested a later retry; refresh left unchanged") from exc
+            if exc.code != 429 and not explorer_busy and not 500 <= exc.code < 600:
                 raise last_error from exc
         except (URLError, TimeoutError, ConnectionError) as exc:
             last_error = exc
@@ -324,7 +331,8 @@ def _fetch_pair_rows(
             totalRows=len(rows),
         )
         start_epoch = chunk_end
-        time.sleep(0.2)
+        if start_epoch < end_epoch:
+            time.sleep(10)
 
     return rows
 
@@ -573,9 +581,9 @@ def _iso_from_epoch(epoch: int) -> str:
     )
 
 
-STRATZ_BOOTSTRAP_SECONDS = 24 * 60 * 60
 STRATZ_SETTLEMENT_SECONDS = 2 * 60 * 60
-STRATZ_CANDIDATE_LIMIT = 240
+STRATZ_CANDIDATE_LIMIT = 20_000
+STRATZ_COLLECTION_MODE = "complete-intervals-bulk"
 STRATZ_HISTORY_KEY = "stratzImmortalHistory"
 
 
@@ -588,54 +596,64 @@ def collect_stratz_history(
     logger: logging.Logger,
     scope: PatchScope = CURRENT_SCOPE,
 ) -> dict[str, Any] | None:
-    start_epoch = (
-        previous["endExclusive"] if previous else
-        max(scope.start_epoch, end_epoch - STRATZ_BOOTSTRAP_SECONDS)
-    )
+    # The old sampler skipped most candidates and cannot be continued as a
+    # complete interval. Rebuild from the patch boundary on this transition.
+    if previous and previous.get("collectionMode") != STRATZ_COLLECTION_MODE:
+        previous = None
+    start_epoch = previous["endExclusive"] if previous else scope.start_epoch
     if start_epoch >= end_epoch:
         return previous
 
-    # OpenDota folds Immortal 80 into medal 75. Rank and patch are verified
-    # by STRATZ. A deterministic sample spreads the request budget across
-    # this disjoint time interval even when the provider has more matches.
+    # Take every candidate in chronological order. The extra row defines a
+    # whole-second boundary so a capped run never skips unprocessed matches.
     sql = f"""
 SELECT match_id, start_time FROM public_matches
 WHERE avg_rank_tier = 75
   AND start_time >= {start_epoch} AND start_time < {end_epoch}
   AND game_mode = {scope.game_mode} AND lobby_type = {scope.lobby_type}
   AND array_length(radiant_team, 1) = 5 AND array_length(dire_team, 1) = 5
-ORDER BY md5(match_id::text), match_id
-LIMIT {STRATZ_CANDIDATE_LIMIT}
+ORDER BY start_time, match_id
+LIMIT {STRATZ_CANDIDATE_LIMIT + 1}
 """.strip()
     data = _request_json(_api_url("/explorer", {"sql": sql}), logger=logger, attempts=3)
     rows = data.get("rows") if isinstance(data, dict) else None
-    if not isinstance(rows, list):
+    if not isinstance(rows, list) or data.get("err"):
         raise RuntimeError("OpenDota did not return STRATZ candidate rows.")
-    try:
-        candidates = {
-            int(row["match_id"]): int(row["start_time"])
-            for row in rows[:STRATZ_CANDIDATE_LIMIT]
-        }
-    except (KeyError, TypeError, ValueError):
-        raise RuntimeError("OpenDota returned invalid STRATZ candidate rows.") from None
-    candidates = {
-        match_id: started for match_id, started in candidates.items()
-        if match_id > 0 and start_epoch <= started < end_epoch
-    }
+    candidates: dict[int, int] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise RuntimeError("OpenDota returned invalid STRATZ candidate rows.")
+        match_id, started = row.get("match_id"), row.get("start_time")
+        if type(match_id) is not int or type(started) is not int or match_id <= 0:
+            raise RuntimeError("OpenDota returned invalid STRATZ candidate rows.")
+        if start_epoch <= started < end_epoch:
+            if match_id in candidates:
+                raise RuntimeError("OpenDota returned duplicate STRATZ candidates.")
+            candidates[match_id] = started
+    ordered = sorted(candidates.items(), key=lambda row: (row[1], row[0]))
+    requested_end = end_epoch
+    if len(ordered) > STRATZ_CANDIDATE_LIMIT:
+        end_epoch = ordered[STRATZ_CANDIDATE_LIMIT][1]
+        if end_epoch <= start_epoch:
+            raise RuntimeError("Too many candidates in one second; checkpoint unchanged.")
+        ordered = [(match_id, started) for match_id, started in ordered if started < end_epoch]
+    candidates = dict(ordered)
     if not candidates:
         log_event(logger, "stratz_no_candidates", level=logging.WARNING)
-        return previous
+        return (
+            dict(previous, endExclusive=end_epoch, collectedAt=collected_at, backlogSeconds=0)
+            if previous else None
+        )
 
     version = game_version_id(scope.patch, token)
     if previous and previous["gameVersionId"] != version:
         raise RuntimeError("STRATZ game version changed without a patch change.")
     time.sleep(1)
     matches = fetch_matches(list(candidates), token)
-    if not matches:
-        raise RuntimeError("STRATZ returned no records for the sampled match IDs.")
-    counts = aggregate_immortal_pairs(
-        match for match in matches if match.get("gameVersionId") == version
-    )
+    returned_ids = [match.get("id") for match in matches]
+    if len(returned_ids) != len(candidates) or set(returned_ids) != set(candidates):
+        raise RuntimeError("STRATZ did not return the complete candidate interval.")
+    counts = verified_immortal_pairs(matches, version)
     accepted = sum(pair.matches for pair in counts.values()) // 25
     totals = {
         (first, second): (games, wins)
@@ -649,10 +667,15 @@ LIMIT {STRATZ_CANDIDATE_LIMIT}
         logger, "stratz_history_updated",
         candidateCount=len(candidates), returnedMatchCount=len(matches),
         newImmortalMatches=accepted, totalImmortalMatches=total_matches,
+        processedThrough=_iso_from_epoch(end_epoch),
+        backlogSeconds=requested_end - end_epoch,
     )
     return {
         "patch": scope.patch,
         "gameVersionId": version,
+        "collectionMode": STRATZ_COLLECTION_MODE,
+        "candidateCount": (previous.get("candidateCount", 0) if previous else 0) + len(candidates),
+        "backlogSeconds": requested_end - end_epoch,
         "start": previous["start"] if previous else start_epoch,
         "endExclusive": end_epoch,
         "collectedAt": collected_at,
@@ -683,7 +706,8 @@ def project_stratz_history(
     provenance = {
         "sourceUrl": "https://stratz.com/api",
         "queryScope": (
-            "cumulative OpenDota medal-75 sample; STRATZ ranked All Draft;"
+            ("cumulative OpenDota medal-75 candidates; " if history.get("collectionMode") == STRATZ_COLLECTION_MODE else "legacy OpenDota medal-75 hash sample; ") +
+            "STRATZ ranked All Draft;"
             f" rank=80; bracket=8; gameVersionId={history['gameVersionId']}"
         ),
         "collectedAt": history["collectedAt"],
@@ -825,6 +849,10 @@ def generate(
     catalog_slugs = _load_catalog(repo_root)
     hero_map = _load_opendota_hero_map(repo_root, catalog_slugs)
     rows = _fetch_pair_rows(end_epoch, logger=logger, scope=scope)
+    unknown = sorted({int(row[key]) for row in rows
+                      for key in ("radiant_hero_id", "dire_hero_id")} - hero_map.keys())
+    if unknown:
+        raise RuntimeError(f"OpenDota returned unregistered hero IDs: {unknown}; synchronize roster before publishing")
     pairs = _normalize_pairs(rows, hero_map)
     rank_pairs = _normalize_rank_pairs(rows, hero_map)
     immortal_pairs = _normalize_immortal_pairs(rows, hero_map)

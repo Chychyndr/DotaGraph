@@ -58,6 +58,9 @@ jobs:
             python -m unittest discover -s pipeline/tests -v \
             2>&1 | tee artifacts/pipeline/pipeline-code-tests.log
 
+      - name: Synchronize approved hero roster
+        run: uv run --locked --project pipeline python -m dotagraph_pipeline.sync_hero_roster
+
       - name: Generate current matchup bundle
         shell: bash
         env:
@@ -71,6 +74,9 @@ jobs:
             --output public/data/current-matchups.json \
             --verbose \
             2>&1 | tee artifacts/pipeline/current-data.log
+
+      - name: Confirm hero roster did not change during generation
+        run: uv run --locked --project pipeline python -m dotagraph_pipeline.sync_hero_roster --check
 
       - name: Validate generated bundle with all pipeline tests
         shell: bash
@@ -106,6 +112,8 @@ jobs:
           print(f"- STRATZ evidence observations: **{stratz_count}**")
           stratz_history = data.get("stratzImmortalHistory") or {}
           print(f"- Accumulated STRATZ Immortal matches: **{stratz_history.get('matchCount', 0)}**")
+          print(f"- Verified STRATZ candidates: **{stratz_history.get('candidateCount', 0)}**")
+          print(f"- Immortal collection backlog: **{stratz_history.get('backlogSeconds', 0)} seconds**")
           if coverage["immortalEvidenceCount"] == 0:
               print("- Warning: no Immortal evidence. See the generation logs for the reason.")
           print(f"- Layout median distance: **{metrics['medianDistance']} px**")
@@ -131,7 +139,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if git ls-files --error-unmatch public/data/current-matchups.json >/dev/null 2>&1 \
-            && git diff --quiet -- public/data/current-matchups.json; then
+            && git diff --quiet -- public/data/current-matchups.json src/data/heroCatalog.json pipeline/data/opendota_hero_ids.json; then
             echo "Current matchup bundle is unchanged."
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -148,7 +156,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "$REFRESH_BRANCH"
-          git add public/data/current-matchups.json
+          git add public/data/current-matchups.json src/data/heroCatalog.json pipeline/data/opendota_hero_ids.json
           git commit -m "data: refresh current ${PATCH} matchups"
           git push origin "HEAD:$REFRESH_BRANCH"
 
