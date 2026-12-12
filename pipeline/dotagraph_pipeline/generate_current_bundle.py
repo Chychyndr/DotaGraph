@@ -618,6 +618,11 @@ def collect_stratz_history(
     if start_epoch >= end_epoch:
         return previous
 
+    # LIMIT alone still sorts the entire patch on free Explorer. Bound the
+    # actual scan and retain the original horizon for backlog accounting.
+    requested_end = end_epoch
+    end_epoch = min(end_epoch, start_epoch + 3 * 3600)
+
     # Avoid an expensive Explorer scan while STRATZ lacks the exact release.
     version = game_version_id(scope.patch, token)
     if previous and previous["gameVersionId"] != version:
@@ -650,7 +655,6 @@ LIMIT {limit + 1}
                 raise RuntimeError("OpenDota returned duplicate STRATZ candidates.")
             candidates[match_id] = started
     ordered = sorted(candidates.items(), key=lambda row: (row[1], row[0]))
-    requested_end = end_epoch
     if len(ordered) > limit:
         end_epoch = ordered[limit][1]
         if end_epoch <= start_epoch:
@@ -660,7 +664,7 @@ LIMIT {limit + 1}
     if not candidates:
         log_event(logger, "stratz_no_candidates", level=logging.WARNING)
         return (
-            dict(previous, endExclusive=end_epoch, collectedAt=collected_at, backlogSeconds=0)
+            dict(previous, endExclusive=end_epoch, collectedAt=collected_at, backlogSeconds=requested_end - end_epoch)
             if previous else None
         )
 

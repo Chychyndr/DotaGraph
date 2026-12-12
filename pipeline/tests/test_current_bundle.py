@@ -703,6 +703,13 @@ class ImmortalIntervalTests(unittest.TestCase):
         result["pairs"].pop()
         self.assertIsNone(read_stratz_history(payload, self.end, scope=FIXTURE_SCOPE))
 
+    def test_discovery_bounds_the_scan_without_skipping_backlog(self):
+        self.end = self.start + 5 * 86400
+        history, query, _ = self.collect([{"match_id": 1, "start_time": self.start}], [self.match])
+        self.assertIn(str(self.start + 10800), query)
+        self.assertEqual(history["endExclusive"], self.start + 10800)
+        self.assertEqual(history["backlogSeconds"], self.end - self.start - 10800)
+
     def test_recent_missing_match_never_counts_or_advances_history(self):
         from dotagraph_pipeline.stratz_preview import IncompleteMatch
         rows = [{"match_id": i, "start_time": self.start} for i in (1, 2)]
