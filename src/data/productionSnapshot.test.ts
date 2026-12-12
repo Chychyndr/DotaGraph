@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import heroCatalog from "./heroCatalog.json";
+import heroCatalog from "./heroCatalog.json" with { type: "json" };
 import { buildDatasetFromProductionSnapshot } from "./productionSnapshot";
 
 const snapshot = (generatedAt = "2026-09-19T08:00:00Z") => {

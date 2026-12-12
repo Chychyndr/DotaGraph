@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import heroCatalog from "../data/heroCatalog.json";
+import heroCatalog from "../data/heroCatalog.json" with { type: "json" };
 import { buildHeroes } from "../data/heroes";
 import { fixtureRelationships, scope } from "../data/fixtures";
 
