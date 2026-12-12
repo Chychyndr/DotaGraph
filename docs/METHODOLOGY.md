@@ -260,6 +260,9 @@ The latest two hours remain outside collection to allow provider indexing.
 A refresh handles at most 20,000 candidates. One extra discovery row determines
 the first unprocessed whole second. All candidates in that second remain for
 the next refresh, so hitting the budget cannot skip the rest of an interval.
+The collector checks progress after groups of about 1,000 candidates, keeping
+each second intact. An outage in a later group preserves the complete prefix.
+After 15 minutes it stops starting new groups and resumes on the next run.
 The initial collection command can complete up to four such intervals. Use a STRATZ-authorized network; a provider HTTP 403 requires authorized access. It
 publishes aggregate counts only; raw match IDs and player records stay private.
 The aggregate history records accepted match count, candidate count, processed

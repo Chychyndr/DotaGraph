@@ -6,6 +6,7 @@ import argparse
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 import json
 import os
 import re
@@ -53,6 +54,22 @@ def forbidden_hint(error: HTTPError) -> str:
     return f"Provider hint: {hint}." if hint else "No recognized reason in the response."
 
 
+def retry_after_seconds(header: str | None) -> float:
+    """Parse both forms of HTTP Retry-After. Defer on unusable hints."""
+    if not header:
+        return 0
+    value = header.strip()
+    if value.isascii() and value.isdecimal():
+        return float(value)
+    try:
+        retry_at = parsedate_to_datetime(value)
+        if retry_at.tzinfo is not None:
+            return max(0, retry_at.timestamp() - time.time())
+    except (ValueError, TypeError, OverflowError):
+        pass
+    raise RuntimeError("Invalid Retry-After header; defer until the next run.")
+
+
 def query_stratz(selection: str, token: str) -> dict:
     if not token:
         raise ValueError("STRATZ_API_TOKEN is missing.")
@@ -80,8 +97,9 @@ def query_stratz(selection: str, token: str) -> dict:
                     raise StratzNetworkDenied(message) from None
             if attempt == 2 or (exc.code != 429 and not 500 <= exc.code < 600):
                 raise RuntimeError(message) from None
-            retry_after = (exc.headers.get("Retry-After") or "").strip()
-            delay = int(retry_after) if retry_after.isascii() and retry_after.isdecimal() else 0
+            delay = retry_after_seconds(exc.headers.get("Retry-After"))
+            if exc.code == 429:
+                delay = max(delay, 60)
             if delay > 60:
                 raise RuntimeError("STRATZ requested a later retry; checkpoint unchanged.") from None
             time.sleep(max(delay, 2 ** (attempt + 1)))
@@ -91,8 +109,24 @@ def query_stratz(selection: str, token: str) -> dict:
             time.sleep(2 ** (attempt + 1))
         except ValueError:
             raise RuntimeError("STRATZ returned invalid JSON.") from None
-    if not isinstance(payload, dict) or payload.get("errors"):
-        raise RuntimeError("STRATZ rejected the GraphQL query.")
+    if not isinstance(payload, dict):
+        raise RuntimeError("STRATZ returned a malformed GraphQL response.")
+    if payload.get("errors"):
+        stage = "version lookup" if selection.startswith("constants") else "match lookup"
+        # Provider messages can contain request values. Emit fixed categories only.
+        errors = str(payload["errors"]).lower()
+        reason = "unclassified provider error"
+        for pattern, category in (
+            (r"rate limit|quota|too many requests", "rate limit"),
+            (r"complexity|query cost|too many ids", "query limit"),
+            (r"cannot query|unknown field|validation|does not exist", "schema mismatch"),
+            (r"authoriz|forbidden|token|authentication", "access denied"),
+            (r"timeout|timed out|internal server", "temporary server failure"),
+        ):
+            if re.search(pattern, errors):
+                reason = category
+                break
+        raise RuntimeError(f"STRATZ rejected {stage} ({reason}); checkpoint unchanged.")
     data = payload.get("data")
     if not isinstance(data, dict):
         raise RuntimeError("STRATZ response has no data object.")
@@ -145,12 +179,13 @@ def game_version_id(patch: str, token: str) -> int:
     constants = data.get("constants")
     versions = constants.get("gameVersions") if isinstance(constants, dict) else None
     if isinstance(versions, list):
-        for row in versions:
-            if (
-                isinstance(row, dict) and row.get("name") == patch
-                and type(row.get("id")) is int and row["id"] > 0
-            ):
-                return row["id"]
+        exact = [row.get("id") for row in versions if isinstance(row, dict) and row.get("name") == patch]
+        if exact:
+            if (len(exact) != 1 or type(exact[0]) is not int or exact[0] <= 0
+                    or any(isinstance(row, dict) and row.get("id") == exact[0] and row.get("name") != patch
+                           for row in versions)):
+                raise RuntimeError("Ambiguous STRATZ game version; checkpoint unchanged.")
+            return exact[0]
     # Report only validated public patch identifiers, never the API response or token.
     available = []
     if isinstance(versions, list):

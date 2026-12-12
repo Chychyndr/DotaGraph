@@ -126,6 +126,22 @@ class StratzBulkTests(unittest.TestCase):
 
 class StratzVersionTests(unittest.TestCase):
     @patch("dotagraph_pipeline.stratz_preview.query_stratz")
+    def test_conflicting_versions_fail_closed(self, query):
+        for other in ({"id": 2, "name": "8.00"}, {"id": 1, "name": "8.00a"}):
+            query.return_value = {"constants": {"gameVersions": [{"id": 1, "name": "8.00"}, other]}}
+            with self.assertRaisesRegex(RuntimeError, "Ambiguous"):
+                game_version_id("8.00", "test-token")
+
+    @patch("dotagraph_pipeline.stratz_preview.build_opener")
+    def test_graphql_failure_identifies_stage_without_provider_text(self, opener):
+        opener.return_value.open.return_value = BytesIO(
+            b'{"errors":[{"message":"cannot query field: privateValue"}]}')
+        with self.assertRaisesRegex(RuntimeError, "version lookup .*schema mismatch") as exc:
+            game_version_id("8.00", "test-token")
+        self.assertNotIn("privateValue", str(exc.exception))
+
+
+    @patch("dotagraph_pipeline.stratz_preview.query_stratz")
     def test_exact_version_required_and_safe_diagnostic(self, query):
         query.return_value = {"constants": {"gameVersions": [
             {"id": 190, "name": "7.42"}, {"id": 191, "name": "7.42a"},

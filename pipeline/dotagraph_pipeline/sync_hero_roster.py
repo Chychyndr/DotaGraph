@@ -6,11 +6,12 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
-from urllib.request import Request, urlopen
+from .generate_current_bundle import _request_json
+from .logging_utils import configure_logging
 
 REGISTRY_URL = "https://raw.githubusercontent.com/odota/dotaconstants/master/build/heroes.json"
 # The upstream localized name for ID 150 is Bex; Valve's public hero name is Bex & Bogg.
-DISPLAY_NAMES = {150: "Bex & Bogg"}
+DISPLAY_NAMES = {("bex", "Bex"): "Bex & Bogg", ("ringmaster", "Ring Master"): "Ringmaster"}
 
 
 def synchronize(catalog: list, mapping: dict, registry: object) -> tuple[list, dict]:
@@ -21,6 +22,8 @@ def synchronize(catalog: list, mapping: dict, registry: object) -> tuple[list, d
         raise ValueError("Local catalog and hero mapping disagree")
     fresh = {}
     names = {}
+    aliases = {}
+    portraits = {}
     for key, row in registry.items():
         if not isinstance(row, dict) or not isinstance(key, str) or not key.isdecimal():
             raise ValueError("Malformed OpenDota hero identity")
@@ -36,14 +39,43 @@ def synchronize(catalog: list, mapping: dict, registry: object) -> tuple[list, d
         if slug in names:
             raise ValueError(f"Duplicate OpenDota hero slug: {slug}")
         fresh[key] = slug
-        names[slug] = DISPLAY_NAMES.get(hero_id, display.strip())
+        names[slug] = DISPLAY_NAMES.get((slug, display.strip()), display.strip())
+        values = row.get("aliases", [])
+        if not isinstance(values, list) or not all(isinstance(v, str) and v.strip() for v in values):
+            raise ValueError(f"Malformed search aliases for {slug}")
+        if "aliases" in row:
+            aliases[slug] = list(dict.fromkeys(v.strip() for v in values))
+        if "img" in row:
+            image = row["img"]
+            match = re.fullmatch(r"/apps/dota2/images/dota_react/heroes/([a-z0-9_]+)\.png(?:\?.*)?", image) if isinstance(image, str) else None
+            if not match:
+                raise ValueError(f"Unexpected portrait path for {slug}")
+            portraits[slug] = match[1]
+    if len(set(name.casefold() for name in names.values())) != len(names):
+        raise ValueError("Duplicate OpenDota hero display name")
     for key, slug in old.items():
         if fresh.get(key) != slug:
             raise ValueError(f"OpenDota removed or changed existing hero identity: {key} {slug}")
     additions = [key for key in sorted(fresh, key=int) if key not in old]
-    if not additions:
+    updated_catalog = []
+    for hero in catalog + [{"slug": fresh[key], "name": names[fresh[key]]} for key in additions]:
+        slug = hero["slug"]
+        updated = dict(hero, name=names[slug])
+        if hero["name"] != updated["name"]:
+            # The first display name determines the stable public URL.
+            updated["previousNames"] = list(dict.fromkeys([*hero.get("previousNames", []), hero["name"]]))
+        if aliases.get(slug):
+            updated["aliases"] = aliases[slug]
+        elif slug in aliases:
+            updated.pop("aliases", None)
+        if slug in portraits:
+            if portraits[slug] != slug:
+                updated["portrait"] = portraits[slug]
+            else:
+                updated.pop("portrait", None)
+        updated_catalog.append(updated)
+    if updated_catalog == catalog:
         return catalog, mapping
-    updated_catalog = catalog + [{"slug": fresh[key], "name": names[fresh[key]]} for key in additions]
     updated_map = {**mapping, "capturedAt": datetime.now(timezone.utc).date().isoformat(),
                    "heroes": {**old, **{key: fresh[key] for key in additions}}}
     return updated_catalog, updated_map
@@ -58,9 +90,7 @@ def main() -> None:
     mapping_path = root / "pipeline/data/opendota_hero_ids.json"
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
     mapping = json.loads(mapping_path.read_text(encoding="utf-8"))
-    request = Request(REGISTRY_URL, headers={"User-Agent": "DotaGraph roster updater"})
-    with urlopen(request, timeout=30) as response:
-        registry = json.load(response)
+    registry = _request_json(REGISTRY_URL, logger=configure_logging(), attempts=3)
     updated_catalog, updated_map = synchronize(catalog, mapping, registry)
     if updated_catalog == catalog:
         print(f"Hero roster is current ({len(catalog)} heroes)")

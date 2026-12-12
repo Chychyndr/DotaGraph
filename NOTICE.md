@@ -22,3 +22,7 @@ Current hero identity metadata (hero names and internal asset slugs) is based on
 Upstream: https://github.com/odota/dotaconstants
 
 License: MIT License, Copyright (c) 2017 The OpenDota Project.
+
+## Mona Sans
+
+The bundled [Mona Sans variable font](https://github.com/github/mona-sans/tree/0f7dc66ddd766605eb0e75c3f47bf9d1dd38ceca) is distributed unchanged under the [SIL Open Font License 1.1](public/fonts/OFL.txt). Copyright © 2023 GitHub.

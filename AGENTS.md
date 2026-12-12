@@ -6,6 +6,10 @@ Read the [shared Manifest index](.manifest/AGENTS.md) once per task, then load o
 
 DotaGraph is an open-source, graph-first Dota 2 matchup knowledge project. It should become a reliable, explainable, current-patch tool that ordinary players can open during a draft while still preserving enough provenance and methodology for advanced users and contributors.
 
+## Language
+
+Use English exclusively for all project content and AI-assisted work. This covers code, comments, UI, logs, tests, documentation, instructions, skills, commits, issues, pull requests, releases, development reports and communication. Preserve historical commits.
+
 ## Project and documentation naming
 
 Do not label DotaGraph itself, its documentation, roadmap stages, public releases, or issues with release/status names such as `V1`, `V2`, `alpha`, `beta`, `test version`, `prototype version`, numbered milestones, or similar project-version labels.

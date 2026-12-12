@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from typing import Any
 
 
@@ -20,6 +21,7 @@ def configure_logging(*, verbose: bool = False) -> logging.Logger:
                 datefmt="%Y-%m-%dT%H:%M:%S",
             )
         )
+        handler.formatter.converter = time.gmtime
         logger.addHandler(handler)
 
     logger.propagate = False

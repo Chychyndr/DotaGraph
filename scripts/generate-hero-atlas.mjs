@@ -19,10 +19,11 @@ const SOURCE_ROOT =
 
 const catalogBytes = await readFile(catalogPath);
 const heroes = JSON.parse(catalogBytes.toString("utf8"));
+const { patch } = JSON.parse(await readFile(join(root, "public/data/current-matchups.json"), "utf8"));
 const rows = Math.ceil(heroes.length / COLUMNS);
 const signature = createHash("sha256")
   .update(catalogBytes)
-  .update(JSON.stringify({ columns: COLUMNS, cellSize: CELL_SIZE, quality: QUALITY, source: SOURCE_ROOT }))
+  .update(JSON.stringify({ patch, columns: COLUMNS, cellSize: CELL_SIZE, quality: QUALITY, source: SOURCE_ROOT }))
   .digest("hex");
 
 async function canReuseAtlas() {
@@ -53,12 +54,14 @@ await mkdir(outputDir, { recursive: true });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function fetchPortrait(slug) {
+  if (!/^[a-z0-9_]+$/.test(slug)) throw new Error("Invalid portrait identifier");
   const url = `${SOURCE_ROOT}/${slug}.png`;
   let lastError;
 
   for (let attempt = 1; attempt <= 4; attempt += 1) {
     try {
       const response = await fetch(url, {
+        signal: AbortSignal.timeout(20000),
         headers: {
           "user-agent": "DotaGraph asset builder (https://github.com/Chychyndr/DotaGraph)"
         }
@@ -98,7 +101,7 @@ async function mapWithConcurrency(items, limit, worker) {
 console.log(`Building one local hero atlas from ${heroes.length} source portraits…`);
 
 const layers = await mapWithConcurrency(heroes, 12, async (hero, index) => {
-  const input = await fetchPortrait(hero.slug);
+  const input = await fetchPortrait(hero.portrait ?? hero.slug);
   const square = await sharp(input)
     .resize(CELL_SIZE, CELL_SIZE, {
       fit: "cover",
