@@ -652,24 +652,44 @@ LIMIT {STRATZ_CANDIDATE_LIMIT + 1}
             if previous else None
         )
 
-    time.sleep(1)
-    matches = fetch_matches(list(candidates), token)
-    returned_ids = [match.get("id") for match in matches]
-    if len(returned_ids) != len(candidates) or set(returned_ids) != set(candidates):
-        raise RuntimeError("STRATZ did not return the complete candidate interval.")
-    counts = verified_immortal_pairs(matches, version)
-    accepted = sum(pair.matches for pair in counts.values()) // 25
     totals = {
         (first, second): (games, wins)
         for first, second, games, wins in (previous["pairs"] if previous else [])
     }
-    for (_, first, second), pair in counts.items():
-        games, wins = totals.get((first, second), (0, 0))
-        totals[(first, second)] = (games + pair.matches, wins + pair.first_wins)
+    # Keep whole seconds together. A failed later group must not discard
+    # already verified groups or advance beyond an incomplete response.
+    processed = accepted = 0
+    deadline = time.monotonic() + 15 * 60
+    while processed < len(ordered):
+        if processed and time.monotonic() >= deadline:
+            end_epoch = ordered[processed][1]
+            break
+        stop = min(processed + 1000, len(ordered))
+        while stop < len(ordered) and ordered[stop - 1][1] == ordered[stop][1]:
+            stop += 1
+        ids = [match_id for match_id, _ in ordered[processed:stop]]
+        try:
+            time.sleep(1)
+            matches = fetch_matches(ids, token)
+            returned_ids = [match.get("id") for match in matches]
+            if len(returned_ids) != len(ids) or set(returned_ids) != set(ids):
+                raise RuntimeError("STRATZ did not return the complete candidate interval.")
+            counts = verified_immortal_pairs(matches, version)
+        except RuntimeError as exc:
+            if not processed:
+                raise
+            end_epoch = ordered[processed][1]
+            log_event(logger, "stratz_interval_deferred", level=logging.WARNING, detail=str(exc))
+            break
+        accepted += sum(pair.matches for pair in counts.values()) // 25
+        for (_, first, second), pair in counts.items():
+            games, wins = totals.get((first, second), (0, 0))
+            totals[(first, second)] = (games + pair.matches, wins + pair.first_wins)
+        processed = stop
     total_matches = (previous["matchCount"] if previous else 0) + accepted
     log_event(
         logger, "stratz_history_updated",
-        candidateCount=len(candidates), returnedMatchCount=len(matches),
+        candidateCount=processed, returnedMatchCount=processed,
         newImmortalMatches=accepted, totalImmortalMatches=total_matches,
         processedThrough=_iso_from_epoch(end_epoch),
         backlogSeconds=requested_end - end_epoch,
@@ -678,7 +698,7 @@ LIMIT {STRATZ_CANDIDATE_LIMIT + 1}
         "patch": scope.patch,
         "gameVersionId": version,
         "collectionMode": STRATZ_COLLECTION_MODE,
-        "candidateCount": (previous.get("candidateCount", 0) if previous else 0) + len(candidates),
+        "candidateCount": (previous.get("candidateCount", 0) if previous else 0) + processed,
         "backlogSeconds": requested_end - end_epoch,
         "start": previous["start"] if previous else start_epoch,
         "endExclusive": end_epoch,
@@ -754,8 +774,35 @@ def read_stratz_history(
         and type(history.get("start")) is int
         and history["start"] >= scope.start_epoch
         and type(history.get("endExclusive")) is int
-        and history["endExclusive"] <= end_epoch
+        and history["start"] < history["endExclusive"] <= end_epoch
+        and type(history.get("gameVersionId")) is int and history["gameVersionId"] > 0
+        and type(history.get("matchCount")) is int and history["matchCount"] >= 0
+        and isinstance(history.get("pairs"), list)
+        and isinstance(history.get("collectedAt"), str)
     ):
+        seen = set()
+        total = 0
+        for row in history["pairs"]:
+            if not isinstance(row, list) or len(row) != 4 or any(type(v) is not int for v in row):
+                return None
+            first, second, games, wins = row
+            if (not 0 < first < second or (first, second) in seen or
+                    not 0 <= wins <= games or not 0 < games <= history["matchCount"]):
+                return None
+            seen.add((first, second))
+            total += games
+        if total != 25 * history["matchCount"]:
+            return None
+        if history.get("collectionMode") == STRATZ_COLLECTION_MODE and (
+            history["start"] != scope.start_epoch or type(history.get("candidateCount")) is not int
+            or history["candidateCount"] < history["matchCount"]
+        ):
+            return None
+        try:
+            if datetime.fromisoformat(history["collectedAt"]).tzinfo is None:
+                return None
+        except ValueError:
+            return None
         return history
     return None
 
@@ -1062,7 +1109,10 @@ def generate(
         },
     }
 
-    history = read_stratz_history(read_previous_bundle(repo_root), end_epoch, scope=scope)
+    prior = read_previous_bundle(repo_root)
+    history = read_stratz_history(prior, end_epoch, scope=scope)
+    if prior.get(STRATZ_HISTORY_KEY) and not history and prior.get("patch") == scope.patch:
+        log_event(logger, "stratz_invalid_checkpoint_rebuild", level=logging.WARNING)
     if history:
         project_stratz_history(payload, hero_map, history)
     if stratz_token:
@@ -1072,7 +1122,7 @@ def generate(
                 collected_at=generated_at_iso, token=stratz_token, logger=logger, scope=scope,
             )
         except RuntimeError as exc:
-            if not history:
+            if not history and not prior.get(STRATZ_HISTORY_KEY):
                 retained = previous_stratz_evidence(repo_root, payload, end_epoch, scope=scope)
                 replace_stratz_evidence(payload, retained)
             log_event(

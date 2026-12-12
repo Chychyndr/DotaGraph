@@ -245,6 +245,13 @@ describe("buildDatasetFromProductionSnapshot", () => {
     expect(result.data.metadata.freshness.reason).toContain("48 hours old");
   });
 
+  it("rejects a lowered sample threshold even when the file claims it is valid", () => {
+    const raw = snapshot();
+    raw.scope.minimumSample = 1;
+    raw.relationships[0].sampleSize = 1;
+    expect(buildDatasetFromProductionSnapshot(raw).ok).toBe(false);
+  });
+
   it("rejects generated relationships below the minimum sample", () => {
     const raw = snapshot();
     raw.relationships[0].sampleSize = 499;
