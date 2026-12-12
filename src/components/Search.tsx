@@ -36,9 +36,23 @@ export function Search({ heroes, onSelect }: SearchProps) {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "/" && document.activeElement !== inputRef.current) {
+      if (
+        event.defaultPrevented || event.isComposing || event.ctrlKey ||
+        event.metaKey || event.altKey || !inputRef.current ||
+        event.composedPath().some((target) =>
+          target instanceof Element &&
+          (target.matches("input, textarea, select, [role='textbox'], [role='combobox']") ||
+            (target instanceof HTMLElement && target.isContentEditable))
+        )
+      ) return;
+
+      if (event.key === "/") {
         event.preventDefault();
-        inputRef.current?.focus();
+        inputRef.current.focus();
+      } else if (/^\p{L}$/u.test(event.key)) {
+        event.preventDefault();
+        inputRef.current.focus();
+        setQuery(event.key);
       }
     };
     window.addEventListener("keydown", onKeyDown);

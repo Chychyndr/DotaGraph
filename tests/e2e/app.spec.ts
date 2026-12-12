@@ -867,6 +867,53 @@ test("compact keyboard navigation keeps the focused hero in view", async ({ page
   expect(focusedBox!.y + focusedBox!.height).toBeLessThanOrEqual(graphBox!.y + graphBox!.height);
 });
 
+test("typing outside search starts a hero query and preserves keyboard selection", async ({ page }) => {
+  await page.goto("/");
+  const search = page.getByRole("combobox", { name: "Search for a hero" });
+  await expect(search).toBeVisible();
+  await expect(search).not.toBeFocused();
+
+  await page.keyboard.press("v");
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("v");
+  await page.keyboard.type("iper");
+  await expect(search).toHaveValue("viper");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#graph-hero-viper")).toBeFocused();
+
+  await page.keyboard.type("pa");
+  await expect(search).toHaveValue("pa");
+  await expect(page.getByRole("option", { name: /Phantom Assassin/ })).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Escape");
+  await expect(search).toHaveValue("");
+  await expect(page).toHaveURL(url => url.searchParams.get("hero") === "viper");
+  await page.keyboard.press("/");
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("");
+});
+
+test("global hero search ignores shortcuts and other editable controls", async ({ page }) => {
+  await page.goto("/");
+  const search = page.getByRole("combobox", { name: "Search for a hero" });
+  await expect(search).toBeVisible();
+
+  await page.evaluate(() => {
+    for (const modifiers of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { isComposing: true }]) {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "a", cancelable: true, ...modifiers }));
+    }
+    const textarea = document.createElement("textarea");
+    textarea.id = "other-editor";
+    document.body.prepend(textarea);
+    textarea.focus();
+  });
+  await expect(search).toHaveValue("");
+  const editor = page.locator("#other-editor");
+  await page.keyboard.type("axe/");
+  await expect(editor).toHaveValue("axe/");
+  await expect(editor).toBeFocused();
+  await expect(search).toHaveValue("");
+});
+
 test("keyboard search selection moves focus to the selected graph hero", async ({ page }) => {
   await page.goto("/");
 
