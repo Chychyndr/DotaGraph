@@ -86,6 +86,27 @@ class CurrentBundleTests(unittest.TestCase):
         self.assertEqual(payload, {"ok": True})
         sleep.assert_called_once_with(120.0)
 
+    def test_rate_limit_without_retry_hint_waits_a_minute(self) -> None:
+        url = "https://api.opendota.com/api/explorer"
+        error = HTTPError(url, 429, "Too Many Requests", {}, BytesIO(b'{}'))
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status = 200
+        response.read.return_value = b'{"ok": true}'
+        with (
+            patch("dotagraph_pipeline.generate_current_bundle.urlopen", side_effect=[error, response]),
+            patch("dotagraph_pipeline.generate_current_bundle.time.sleep") as sleep,
+        ):
+            self.assertEqual(_request_json(url, logger=logging.getLogger("test"), attempts=2), {"ok": True})
+        sleep.assert_called_once_with(60.0)
+
+    def test_unknown_hero_fails_before_aggregation(self) -> None:
+        repo_root = Path(__file__).resolve().parents[2]
+        rows = [dict(self.production_pair_rows()[0], dire_hero_id=999999)]
+        with patch("dotagraph_pipeline.generate_current_bundle._fetch_pair_rows", return_value=rows):
+            with self.assertRaisesRegex(RuntimeError, "unregistered hero IDs.*999999"):
+                generate(repo_root, now=datetime(2026, 11, 20, tzinfo=timezone.utc), logger=configure_logging())
+
     def test_normalize_pairs_merges_radiant_and_dire(self) -> None:
         rows = [
             {
@@ -253,7 +274,9 @@ class CurrentBundleTests(unittest.TestCase):
         ):
             self.assertEqual(metrics[key], measured[key])
 
-        self.assertEqual(metrics["coveredNodeCount"], 127)
+        catalog = json.loads((repo_root / "src/data/heroCatalog.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(positions), {hero["slug"] for hero in catalog})
+        self.assertEqual(metrics["coveredNodeCount"], len(catalog))
         self.assertEqual(metrics["isolatedNodeCount"], 0)
         self.assertGreaterEqual(metrics["minimumNodeDistance"], 67.0)
         self.assertGreaterEqual(metrics["medianNearestNodeDistance"], 67.0)
@@ -323,8 +346,9 @@ class CurrentBundleTests(unittest.TestCase):
         self.assertEqual(comparison["divinePlus"]["sampleSize"], 400)
         self.assertAlmostEqual(comparison["divinePlus"]["sourceWinRate"], 0.65)
         self.assertEqual(payload["provenance"]["headlineSource"], "OpenDota")
-        self.assertEqual(payload["coverage"]["catalogHeroCount"], 127)
-        self.assertEqual(len(payload["positions"]), 127)
+        catalog = json.loads((repo_root / "src/data/heroCatalog.json").read_text(encoding="utf-8"))
+        self.assertEqual(payload["coverage"]["catalogHeroCount"], len(catalog))
+        self.assertEqual(set(payload["positions"]), {hero["slug"] for hero in catalog})
 
         relationships = payload["relationships"]
         relationship = next(

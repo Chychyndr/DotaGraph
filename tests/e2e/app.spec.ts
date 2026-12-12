@@ -1,3 +1,5 @@
+import heroCatalog from "../../src/data/heroCatalog.json";
+import { heroIdForSlug } from "../../src/data/heroes";
 import { mkdirSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 
@@ -27,17 +29,19 @@ test("search, focus, matchup and reset flow", async ({ page }) => {
 
 test("overview renders the complete hero roster and search reaches the newest hero", async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator(".hero-node")).toHaveCount(127);
+  await expect(page.locator(".hero-node")).toHaveCount(heroCatalog.length);
 
   mkdirSync("artifacts/screenshots", { recursive: true });
   await page.screenshot({ path: "artifacts/screenshots/full-roster-overview.png", fullPage: true });
 
   const search = page.getByRole("combobox", { name: "Search for a hero" });
-  await search.fill("largo");
-  await page.getByRole("option", { name: /Largo/ }).click();
+  const newest = heroCatalog[heroCatalog.length - 1];
+  const id = heroIdForSlug(newest.slug, newest.name);
+  await search.fill(newest.name);
+  await page.getByRole("option", { name: newest.name }).click();
 
-  await expect(page).toHaveURL(/hero=largo/);
-  await expect(page.getByLabel("Largo counter summary")).toBeVisible();
+  await expect(page).toHaveURL(url => url.searchParams.get("hero") === id);
+  await expect(page.getByLabel(`${newest.name} counter summary`)).toBeVisible();
 });
 
 test("hovered hero label renders above every portrait node", async ({ page }) => {
@@ -173,12 +177,12 @@ test("overview renders a sparse relationship backbone", async ({ page }) => {
 
   const edgeCount = await page.locator(".edges .edge").count();
   expect(edgeCount).toBeGreaterThan(0);
-  expect(edgeCount).toBeLessThanOrEqual(127);
+  expect(edgeCount).toBeLessThanOrEqual(heroCatalog.length);
 });
 
 test("hover reveals local relationships without moving or replacing the overview graph", async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator(".hero-node")).toHaveCount(127);
+  await expect(page.locator(".hero-node")).toHaveCount(heroCatalog.length);
 
   const before = await page.locator(".hero-node").evaluateAll(nodes =>
     nodes
@@ -204,7 +208,7 @@ test("hover reveals local relationships without moving or replacing the overview
 
 test("focus keeps the same graph and only highlights selected relationships", async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator(".hero-node")).toHaveCount(127);
+  await expect(page.locator(".hero-node")).toHaveCount(heroCatalog.length);
 
   const overviewState = await page.evaluate(() => ({
     nodes: [...document.querySelectorAll<SVGGElement>(".hero-node")]
@@ -234,7 +238,7 @@ test("focus keeps the same graph and only highlights selected relationships", as
   }));
 
   expect(focusState.nodes).toEqual(overviewState.nodes);
-  expect(focusState.nodes).toHaveLength(127);
+  expect(focusState.nodes).toHaveLength(heroCatalog.length);
   for (const edge of overviewState.edges) expect(focusState.edges).toContain(edge);
   expect(focusState.activeEdges).toBeGreaterThan(0);
   expect(focusState.activeEdges).toBeLessThanOrEqual(10);
@@ -751,7 +755,7 @@ test("hero artwork loads from one local atlas without Steamstatic requests", asy
   });
 
   await page.goto("/");
-  await expect(page.locator(".hero-node")).toHaveCount(127);
+  await expect(page.locator(".hero-node")).toHaveCount(heroCatalog.length);
   await page.waitForLoadState("networkidle");
 
   expect(steamstaticRequests).toBe(0);
@@ -777,8 +781,8 @@ test("portrait atlas failure keeps the graph usable with text fallbacks", async 
   await page.goto("/");
 
   await expect(page.getByText("Hero portraits are unavailable.")).toBeVisible();
-  await expect(page.locator(".hero-node")).toHaveCount(127);
-  await expect(page.locator(".hero-node-fallback-text")).toHaveCount(127);
+  await expect(page.locator(".hero-node")).toHaveCount(heroCatalog.length);
+  await expect(page.locator(".hero-node-fallback-text")).toHaveCount(heroCatalog.length);
 
   const search = page.getByRole("combobox", { name: "Search for a hero" });
   await search.fill("viper");
@@ -792,7 +796,7 @@ test("graph exposes one keyboard tab stop and supports spatial arrow navigation"
   await page.goto("/");
 
   await expect(page.getByRole("group", { name: "Dota 2 hero counter relationships" })).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Select / })).toHaveCount(127);
+  await expect(page.getByRole("button", { name: /^Select / })).toHaveCount(heroCatalog.length);
 
   const tabbableHeroes = page.locator('.hero-node[tabindex="0"]');
   await expect(tabbableHeroes).toHaveCount(1);

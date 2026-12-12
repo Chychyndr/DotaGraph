@@ -97,6 +97,9 @@ def _request_json(
         except HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace")
             suggested_retry_seconds = _retry_after_seconds(body, exc.headers)
+            if exc.code == 429:
+                # A minute-level limit must not be retried every few seconds.
+                suggested_retry_seconds = max(60.0, suggested_retry_seconds or 0.0)
             last_error = RuntimeError(
                 f"OpenDota HTTP {exc.code}: {body[:2000]}"
             )
@@ -324,7 +327,8 @@ def _fetch_pair_rows(
             totalRows=len(rows),
         )
         start_epoch = chunk_end
-        time.sleep(0.2)
+        if start_epoch < end_epoch:
+            time.sleep(10)
 
     return rows
 
@@ -841,6 +845,10 @@ def generate(
     catalog_slugs = _load_catalog(repo_root)
     hero_map = _load_opendota_hero_map(repo_root, catalog_slugs)
     rows = _fetch_pair_rows(end_epoch, logger=logger, scope=scope)
+    unknown = sorted({int(row[key]) for row in rows
+                      for key in ("radiant_hero_id", "dire_hero_id")} - hero_map.keys())
+    if unknown:
+        raise RuntimeError(f"OpenDota returned unregistered hero IDs: {unknown}; synchronize roster before publishing")
     pairs = _normalize_pairs(rows, hero_map)
     rank_pairs = _normalize_rank_pairs(rows, hero_map)
     immortal_pairs = _normalize_immortal_pairs(rows, hero_map)
