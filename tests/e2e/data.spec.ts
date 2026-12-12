@@ -1,4 +1,4 @@
-import heroCatalog from "../../src/data/heroCatalog.json";
+import heroCatalog from "../../src/data/heroCatalog.json" with { type: "json" };
 import { expect, test } from "@playwright/test";
 import { buildDatasetFromProductionSnapshot } from "../../src/data/productionSnapshot";
 import { selectRelations } from "../../src/domain/relationships";

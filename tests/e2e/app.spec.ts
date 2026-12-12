@@ -1,4 +1,4 @@
-import heroCatalog from "../../src/data/heroCatalog.json";
+import heroCatalog from "../../src/data/heroCatalog.json" with { type: "json" };
 import { heroIdForSlug } from "../../src/data/heroes";
 import { mkdirSync } from "node:fs";
 import { expect, test } from "@playwright/test";
