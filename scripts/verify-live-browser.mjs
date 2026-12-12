@@ -15,7 +15,7 @@ if (!expectedBuildSha) {
 }
 
 const snapshot = JSON.parse(readFileSync("public/data/current-matchups.json", "utf8"));
-const attempts = 12;
+const attempts = new URL(siteUrl).hostname === "127.0.0.1" ? 1 : 12;
 const retryDelayMs = 5_000;
 const outputDir = "artifacts/live-site";
 mkdirSync(outputDir, { recursive: true });
