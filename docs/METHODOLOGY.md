@@ -263,8 +263,11 @@ The latest two hours remain outside collection to allow provider indexing.
 
 Each refresh processes up to 600 historical candidates. If the contiguous
 history ends more than 36 hours behind the headline, a separate query takes
-up to 240 candidates from the first complete seconds of the latest three
-settled hours. Only this dated sample can supply fresh detail observations
+up to 240 candidates starting three hours before the latest settled UTC
+midnight, clipped to the patch boundary. Both daily refreshes revisit the
+cohort. Only indexed and verified matches contribute. Missing results are
+reported separately and remain uncached for retry. The sample has no cursor.
+Transport, quota and authorization errors stop the sample. Only this dated sample can supply fresh detail observations
 during backfill. Its counts never advance or add to the historical checkpoint.
 The two samples must never be summed. Both require the exact patch and rank.
  One extra discovery row determines

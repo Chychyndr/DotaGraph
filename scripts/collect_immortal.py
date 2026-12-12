@@ -39,12 +39,14 @@ def main() -> None:
             collected_at=datetime.now(timezone.utc).isoformat(), token=token, logger=logger, scope=scope,
         )
         history = payload.get("stratzImmortalHistory", {})
+        recent = payload.get("stratzRecentInterval", {})
         print(json.dumps({
+            "recentMatches": recent.get("matchCount", 0), "pending": recent.get("pendingCount", 0),
             "patch": payload["patch"], "matchCount": history.get("matchCount", 0),
             "candidateCount": history.get("candidateCount", 0),
             "evidenceCount": count, "backlogSeconds": history.get("backlogSeconds", 0),
         }), flush=True)
-        if history:
+        if history or recent:
             # Preserve completed intervals even if a later provider request fails.
             target.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent, delete=False) as checkpoint:
@@ -54,7 +56,7 @@ def main() -> None:
             os.replace(checkpoint_path, target)
         if history.get("deferred") or history.get("backlogSeconds", 0) == 0:
             break
-    if not payload.get("stratzImmortalHistory", {}).get("matchCount"):
+    if not any(payload.get(key, {}).get("matchCount") for key in ("stratzImmortalHistory", "stratzRecentInterval")):
         raise RuntimeError("No verified Immortal matches were collected.")
 
 

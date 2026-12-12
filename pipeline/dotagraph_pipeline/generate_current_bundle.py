@@ -611,10 +611,17 @@ def collect_stratz_history(
     if recent:
         if previous is not None:
             raise ValueError("A recent interval cannot advance a historical checkpoint.")
-        start_epoch = max(start_epoch, end_epoch - 3 * 3600)
+        # Revisit the same settled cohort twice daily. The second pass can
+        # fill indexing gaps while cached classifications cost no API calls.
+        start_epoch = max(start_epoch, end_epoch // 86400 * 86400 - 3 * 3600)
         limit = min(limit, 240)
     if start_epoch >= end_epoch:
         return previous
+
+    # LIMIT alone still sorts the entire patch on free Explorer. Bound the
+    # actual scan and retain the original horizon for backlog accounting.
+    requested_end = end_epoch
+    end_epoch = min(end_epoch, start_epoch + 3 * 3600)
 
     # Avoid an expensive Explorer scan while STRATZ lacks the exact release.
     version = game_version_id(scope.patch, token)
@@ -648,7 +655,6 @@ LIMIT {limit + 1}
                 raise RuntimeError("OpenDota returned duplicate STRATZ candidates.")
             candidates[match_id] = started
     ordered = sorted(candidates.items(), key=lambda row: (row[1], row[0]))
-    requested_end = end_epoch
     if len(ordered) > limit:
         end_epoch = ordered[limit][1]
         if end_epoch <= start_epoch:
@@ -658,7 +664,7 @@ LIMIT {limit + 1}
     if not candidates:
         log_event(logger, "stratz_no_candidates", level=logging.WARNING)
         return (
-            dict(previous, endExclusive=end_epoch, collectedAt=collected_at, backlogSeconds=0)
+            dict(previous, endExclusive=end_epoch, collectedAt=collected_at, backlogSeconds=requested_end - end_epoch)
             if previous else None
         )
 
@@ -669,14 +675,16 @@ LIMIT {limit + 1}
     # Keep whole seconds together. A failed later group must not discard
     # already verified groups or advance beyond an incomplete response.
     deferred = indexing = False
-    processed = accepted = 0
+    processed = accepted = pending = 0
     deadline = time.monotonic() + 15 * 60
     while processed < len(ordered):
         if processed and time.monotonic() >= deadline:
+            if recent:
+                raise RuntimeError("Recent STRATZ sample timed out. Resume from cache.")
             end_epoch = ordered[processed][1]
             break
         stop = processed + 1
-        while stop < len(ordered) and ordered[stop - 1][1] == ordered[stop][1]:
+        while not recent and stop < len(ordered) and ordered[stop - 1][1] == ordered[stop][1]:
             stop += 1
         ids = [match_id for match_id, _ in ordered[processed:stop]]
         try:
@@ -692,6 +700,14 @@ LIMIT {limit + 1}
             else:
                 counts = lookup(ids)
         except (RuntimeError, OSError, sqlite3.Error, ValueError, TypeError) as exc:
+            if isinstance(exc, IncompleteMatch) and recent:
+                # A descriptive sample has no continuation cursor. This ID
+                # remains uncached for retry. Never count it as ineligible.
+                pending += 1
+                processed = stop
+                continue
+            if recent:
+                raise
             if not processed:
                 if isinstance(exc, IncompleteMatch) and previous:
                     log_event(logger, "stratz_index_pending", level=logging.WARNING, detail=str(exc))
@@ -709,8 +725,8 @@ LIMIT {limit + 1}
         processed = stop
     total_matches = (previous["matchCount"] if previous else 0) + accepted
     log_event(
-        logger, "stratz_history_updated",
-        candidateCount=processed, returnedMatchCount=processed,
+        logger, "stratz_sample_checked" if recent else "stratz_history_updated",
+        candidateCount=processed, returnedMatchCount=processed - pending, pendingCount=pending,
         newImmortalMatches=accepted, totalImmortalMatches=total_matches,
         processedThrough=_iso_from_epoch(end_epoch),
         backlogSeconds=requested_end - end_epoch,
@@ -719,6 +735,7 @@ LIMIT {limit + 1}
         "patch": scope.patch,
         "gameVersionId": version,
         "collectionMode": "recent-interval" if recent else STRATZ_COLLECTION_MODE,
+        "pendingCount": pending,
         "deferred": deferred,
         "indexing": indexing,
         "candidateCount": (previous.get("candidateCount", 0) if previous else 0) + processed,
@@ -753,7 +770,7 @@ def project_stratz_history(
     provenance = {
         "sourceUrl": "https://stratz.com/api",
         "queryScope": (
-            ("recent OpenDota medal-75 interval; " if history.get("collectionMode") == "recent-interval"
+            (f"recent OpenDota medal-75 sample; pending={history.get('pendingCount', 0)}; " if history.get("collectionMode") == "recent-interval"
              else "cumulative OpenDota medal-75 candidates; " if history.get("collectionMode") == STRATZ_COLLECTION_MODE
              else "legacy OpenDota medal-75 hash sample; ") +
             "STRATZ ranked All Draft;"
@@ -845,26 +862,30 @@ def add_stratz_evidence(
     logger: logging.Logger,
     scope: PatchScope,
 ) -> int:
-    history = collect_stratz_history(
-        read_stratz_history(payload, end_epoch, scope=scope),
-        end_epoch=end_epoch - STRATZ_SETTLEMENT_SECONDS,
-        collected_at=collected_at, token=token, logger=logger, scope=scope, cache_verified=True,
-    )
-    if not history:
-        return 0
-    count = project_stratz_history(payload, hero_map, history)
-    if end_epoch - history["endExclusive"] <= 36 * 3600:
-        payload.pop("stratzRecentInterval", None)
-        return count
-    if history.get("deferred") and not history.get("indexing"):
-        return count
+    try:
+        history = collect_stratz_history(
+            read_stratz_history(payload, end_epoch, scope=scope),
+            end_epoch=end_epoch - STRATZ_SETTLEMENT_SECONDS,
+            collected_at=collected_at, token=token, logger=logger, scope=scope, cache_verified=True,
+        )
+    except IncompleteMatch:
+        history = None
+    else:
+        if not history:
+            return 0
+        count = project_stratz_history(payload, hero_map, history)
+        if end_epoch - history["endExclusive"] <= 36 * 3600:
+            payload.pop("stratzRecentInterval", None)
+            return count
+        if history.get("deferred") and not history.get("indexing"):
+            return count
     # The contiguous backfill may be weeks behind. Show only a separate,
     # precisely dated settled interval, never add its counts to the backfill.
     recent = collect_stratz_history(
         None, end_epoch=end_epoch - STRATZ_SETTLEMENT_SECONDS, recent=True,
         collected_at=collected_at, token=token, logger=logger, scope=scope, cache_verified=True,
     )
-    if recent and recent["gameVersionId"] == history["gameVersionId"]:
+    if recent and (not history or recent["gameVersionId"] == history["gameVersionId"]):
         log_event(logger, "stratz_recent_interval", candidateCount=recent["candidateCount"],
                   matchCount=recent["matchCount"], start=recent["start"], end=recent["endExclusive"])
         return project_stratz_history(payload, hero_map, recent)
