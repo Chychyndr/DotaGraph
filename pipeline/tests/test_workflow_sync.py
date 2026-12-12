@@ -80,6 +80,17 @@ class WorkflowSynchronizationTests(unittest.TestCase):
         self.assertIn('gh run watch "$RUN_ID"', self.update)
         self.assertIn("Pages + live Chromium verification: passed", self.update)
 
+    def test_recheck_before_merge_and_prevent_duplicate_deployments(self) -> None:
+        before_merge = self.update.split('gh pr merge "$PR_URL"', 1)[0]
+        self.assertIn("main moved during data CI", before_merge)
+        self.assertIn("--check-scope", before_merge)
+        self.assertIn("sync_hero_roster --check", before_merge)
+        self.assertIn("github.event.workflow_run.event == 'push'", self.pages)
+        self.assertIn('test "$result" = success', self.pages)
+        self.assertEqual(self.pages.count("commits/main"), 2)
+        self.assertIn("group: dotagraph-production-publication", self.pages)
+        self.assertLess(self.pages.index("Refuse superseded builds"), self.pages.index("uses: actions/deploy-pages"))
+
     def test_refresh_refuses_to_deploy_when_main_moves(self) -> None:
         self.assertIn("Ensure deployment target is current main", self.update)
         self.assertIn("refusing to deploy a stale revision", self.update)

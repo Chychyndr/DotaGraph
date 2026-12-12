@@ -29,3 +29,8 @@ coverage/
 # Generated hero artwork atlas
 public/assets/heroes-atlas.webp
 public/assets/heroes-atlas.manifest.json
+
+# Local checks
+__pycache__/
+*.tsbuildinfo
+artifacts/

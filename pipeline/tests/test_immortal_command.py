@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.collect_immortal import main
-from dotagraph_pipeline.config import CURRENT_SCOPE
+from patch_fixture import FIXTURE_SCOPE
 
 
 class ImmortalCommandTests(unittest.TestCase):
@@ -15,8 +15,8 @@ class ImmortalCommandTests(unittest.TestCase):
             source = root / 'public/data/current-matchups.json'
             source.parent.mkdir(parents=True)
             source.write_text(json.dumps({
-                'patch': CURRENT_SCOPE.patch,
-                'scope': {'observationWindowStart': CURRENT_SCOPE.start_iso,
+                'patch': FIXTURE_SCOPE.patch,
+                'scope': {'observationWindowStart': FIXTURE_SCOPE.start_iso,
                           'observationWindowEndExclusive': '2026-11-20T12:00:00Z'},
             }))
             output = root / 'artifacts/immortal/current-matchups.json'

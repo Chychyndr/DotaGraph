@@ -1,3 +1,4 @@
+import { DEFAULT_EVIDENCE_MINIMUM_SAMPLE } from "../domain/sourceEvidence";
 import { isRankWinRates } from "./rankWinRates";
 import type {
   MatchupEvidenceObservation,
@@ -41,8 +42,8 @@ export function buildDatasetFromProductionSnapshot(
   if (value.kind !== "current-production-matchups") {
     issues.push("Production snapshot kind is unsupported.");
   }
-  if (typeof value.patch !== "string" || !value.patch.trim()) {
-    issues.push("Production snapshot patch is missing.");
+  if (typeof value.patch !== "string" || !/^\d+\.\d+[a-z]?$/.test(value.patch)) {
+    issues.push("Production snapshot patch is invalid.");
   }
   if (!timestampIsValid(value.generatedAt)) {
     issues.push("Production snapshot generatedAt is invalid.");
@@ -93,12 +94,11 @@ export function buildDatasetFromProductionSnapshot(
   if (scopeValue.rankScope !== "ancient_plus") {
     issues.push("Production snapshot rankScope is unsupported.");
   }
-  if (typeof scopeValue.rankLabel !== "string" || !scopeValue.rankLabel.trim()) {
+  if (scopeValue.rankLabel !== "Ancient+") {
     issues.push("Production snapshot rankLabel is missing.");
   }
   if (
-    !Number.isInteger(scopeValue.minimumSample) ||
-    (scopeValue.minimumSample as number) < 0
+    scopeValue.minimumSample !== DEFAULT_EVIDENCE_MINIMUM_SAMPLE
   ) {
     issues.push("Production snapshot minimumSample is invalid.");
   }
@@ -184,7 +184,8 @@ export function buildDatasetFromProductionSnapshot(
       !Number.isInteger(stat.pairObservationGames) ||
       (stat.pairObservationGames as number) < 0 ||
       !Number.isInteger(stat.matchCount) ||
-      (stat.matchCount as number) < 0
+      (stat.matchCount as number) <= 0 ||
+      stat.pairObservationGames !== (stat.matchCount as number) * 5
     ) {
       issues.push(`Hero stats for "${slug}" are malformed.`);
       continue;
@@ -205,6 +206,14 @@ export function buildDatasetFromProductionSnapshot(
   }
 
   const heroIdBySlug = new Map(heroes.map((hero) => [hero.slug, hero.id]));
+  if (
+    Object.keys(heroStats).length !== heroes.length ||
+    Object.keys(positions).length !== heroes.length ||
+    heroes.some((hero) => !Object.hasOwn(heroStats, hero.slug)) ||
+    new Set(heroes.map((hero) => hero.id)).size !== heroes.length
+  ) {
+    issues.push("Hero identities, positions and statistics must match the catalog.");
+  }
   const scope: ScopeConfig = {
     patch: value.patch,
     rankScope: "ancient_plus",
@@ -272,7 +281,7 @@ export function buildDatasetFromProductionSnapshot(
             raw.sampleSize < 0)) ||
         !isRecord(evidenceScope) ||
         typeof evidenceScope.patch !== "string" ||
-        !evidenceScope.patch.trim() ||
+        evidenceScope.patch !== value.patch ||
         typeof evidenceScope.rankScope !== "string" ||
         !evidenceScope.rankScope.trim() ||
         typeof evidenceScope.matchPopulation !== "string" ||
@@ -281,6 +290,8 @@ export function buildDatasetFromProductionSnapshot(
         !timestampIsValid(evidenceScope.observationWindowEndExclusive) ||
         Date.parse(evidenceScope.observationWindowEndExclusive) <=
           Date.parse(evidenceScope.observationWindowStart) ||
+        Date.parse(evidenceScope.observationWindowStart) < Date.parse(scopeValue.observationWindowStart as string) ||
+        Date.parse(evidenceScope.observationWindowEndExclusive) > Date.parse(scopeValue.observationWindowEndExclusive as string) ||
         !isRecord(evidenceProvenance) ||
         !isWebUrl(evidenceProvenance.sourceUrl) ||
         typeof evidenceProvenance.queryScope !== "string" ||
@@ -333,7 +344,7 @@ export function buildDatasetFromProductionSnapshot(
     const targetHeroId =
       typeof targetSlug === "string" ? heroIdBySlug.get(targetSlug) : undefined;
 
-    if (!sourceHeroId || !targetHeroId) {
+    if (!sourceHeroId || !targetHeroId || sourceHeroId === targetHeroId) {
       issues.push(`Production relationship at index ${index} references an unknown hero.`);
       continue;
     }
@@ -390,7 +401,7 @@ export function buildDatasetFromProductionSnapshot(
     return { ok: false, issues };
   }
 
-  const ageMs = Math.max(0, now - generatedAtMs);
+  const ageMs = Math.max(0, now - Date.parse(scopeValue.observationWindowEndExclusive as string));
   const stale = ageMs > STALE_AFTER_MS;
 
   return {
