@@ -11,7 +11,7 @@ class HeroRosterTests(unittest.TestCase):
     def setUp(self):
         self.catalog = [{"slug": "axe", "name": "Axe"}]
         self.mapping = {"heroes": {"2": "axe"}, "capturedAt": "2026-09-19"}
-        self.registry = {"2": hero(2, "axe", "Renamed upstream")}
+        self.registry = {"2": hero(2, "axe", "Axe")}
 
     def test_append_and_preserve_existing_identity(self):
         registry = {**self.registry, "150": hero(150, "bex", "Bex")}
@@ -19,6 +19,24 @@ class HeroRosterTests(unittest.TestCase):
         self.assertEqual(catalog, self.catalog + [{"slug": "bex", "name": "Bex & Bogg"}])
         self.assertEqual(mapping["heroes"], {"2": "axe", "150": "bex"})
         self.assertEqual(synchronize(catalog, mapping, registry), (catalog, mapping))
+
+    def test_multiple_additions_and_renames_keep_url_identity_and_order(self):
+        rows = {"2": dict(hero(2, "axe", "New Axe"), aliases=["Mogul"],
+                          img="/apps/dota2/images/dota_react/heroes/axe_new.png?"),
+                "12": hero(12, "second", "Second"), "4": hero(4, "first", "First")}
+        catalog, mapping = synchronize(self.catalog, self.mapping, rows)
+        self.assertEqual([h["slug"] for h in catalog], ["axe", "first", "second"])
+        self.assertEqual(catalog[0], {"slug": "axe", "name": "New Axe",
+            "previousNames": ["Axe"], "aliases": ["Mogul"], "portrait": "axe_new"})
+        self.assertEqual(synchronize(catalog, mapping, rows), (catalog, mapping))
+        rows["2"]["localized_name"] = "Another Axe"
+        self.assertEqual(synchronize(catalog, mapping, rows)[0][0]["previousNames"], ["Axe", "New Axe"])
+
+    def test_malformed_metadata_and_ambiguous_names_fail_closed(self):
+        for row in [dict(hero(4, "new", "New"), img="https://invalid.example/name.png"),
+                    dict(hero(4, "new", "New"), aliases=[None]), hero(4, "new", "AXE")]:
+            with self.assertRaises(ValueError):
+                synchronize(self.catalog, self.mapping, {**self.registry, "4": row})
 
     def test_no_change_preserves_metadata(self):
         self.assertEqual(synchronize(self.catalog, self.mapping, self.registry),

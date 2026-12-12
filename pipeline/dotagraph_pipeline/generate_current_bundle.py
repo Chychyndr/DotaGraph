@@ -13,7 +13,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from .config import (
-    CURRENT_SCOPE, PATCH_REGISTRY_URL, PatchScope, generation_end_epoch,
+    PATCH_REGISTRY_URL, PatchScope, generation_end_epoch,
     VALVE_PATCH_LIST_URL, resolve_release_scope, scope_from_snapshot,
 )
 from .layout import (
@@ -25,7 +25,7 @@ from .layout import (
 from .logging_utils import configure_logging, log_event
 from .ranking import PairObservation, RankedRelationship, hero_totals, rank_relationships
 
-from .stratz_preview import verified_immortal_pairs, fetch_matches, game_version_id
+from .stratz_preview import verified_immortal_pairs, fetch_matches, game_version_id, retry_after_seconds
 
 
 OPENDOTA_BASE_URL = "https://api.opendota.com/api"
@@ -40,14 +40,9 @@ def _retry_after_seconds(body: str, headers: Any) -> float | None:
     candidates: list[float] = []
 
     if headers is not None:
-        raw_header = headers.get("Retry-After")
-        try:
-            value = float(raw_header)
-        except (TypeError, ValueError):
-            pass
-        else:
-            if value > 0:
-                candidates.append(value)
+        delay = retry_after_seconds(headers.get("Retry-After"))
+        if delay > 0:
+            candidates.append(delay)
 
     try:
         payload = json.loads(body)
@@ -102,32 +97,36 @@ def _request_json(
             if exc.code == 429 or explorer_busy:
                 # A minute-level limit or exhausted database pool needs a cooldown.
                 suggested_retry_seconds = max(60.0, suggested_retry_seconds or 0.0)
-            last_error = RuntimeError(
-                f"OpenDota HTTP {exc.code}: {body[:2000]}"
-            )
+            reason = "timeout" if _is_timeout(body) else "request failed"
+            if explorer_busy:
+                reason = "database busy"
+            elif "invalid sql" in body.lower():
+                reason = "invalid SQL"
+            last_error = RuntimeError(f"Provider HTTP {exc.code}: {reason}")
             log_event(
                 logger,
                 "http_request_error",
                 level=logging.WARNING,
                 attempt=attempt,
                 status=exc.code,
-                body=body[:500],
+                reason=reason,
                 retryAfterSeconds=suggested_retry_seconds,
                 elapsedSeconds=round(time.monotonic() - started, 3),
             )
-            if (exc.code == 429 or explorer_busy) and suggested_retry_seconds > MAX_RETRY_DELAY_SECONDS:
-                raise RuntimeError("Provider requested a later retry; refresh left unchanged") from exc
+            if suggested_retry_seconds is not None and suggested_retry_seconds > MAX_RETRY_DELAY_SECONDS:
+                raise RuntimeError("Provider requested a later retry; refresh left unchanged") from None
             if exc.code != 429 and not explorer_busy and not 500 <= exc.code < 600:
-                raise last_error from exc
+                raise last_error from None
+        except (ValueError, UnicodeError):
+            raise RuntimeError("Provider returned invalid JSON") from None
         except (URLError, TimeoutError, ConnectionError) as exc:
-            last_error = exc
+            last_error = RuntimeError("timeout" if isinstance(exc, TimeoutError) or _is_timeout(str(exc)) else type(exc).__name__)
             log_event(
                 logger,
                 "http_request_error",
                 level=logging.WARNING,
                 attempt=attempt,
                 error=type(exc).__name__,
-                detail=str(exc),
                 elapsedSeconds=round(time.monotonic() - started, 3),
             )
 
@@ -190,8 +189,7 @@ def _load_opendota_hero_map(
     return result
 
 
-def _pair_query(start_epoch: int, end_epoch: int) -> str:
-    scope = CURRENT_SCOPE
+def _pair_query(start_epoch: int, end_epoch: int, scope: PatchScope) -> str:
     return f"""
 WITH scoped_matches AS (
   SELECT radiant_win, radiant_team, dire_team, avg_rank_tier
@@ -232,7 +230,7 @@ GROUP BY radiant_hero.hero_id, dire_hero.hero_id
 
 
 def _is_timeout(message: str) -> bool:
-    return "timeout" in message.lower()
+    return "timeout" in message.lower() or "timed out" in message.lower()
 
 
 def _fetch_range(
@@ -240,6 +238,7 @@ def _fetch_range(
     end_epoch: int,
     *,
     logger: logging.Logger,
+    scope: PatchScope,
 ) -> list[dict[str, Any]]:
     duration = end_epoch - start_epoch
     log_event(
@@ -252,7 +251,7 @@ def _fetch_range(
 
     try:
         payload = _request_json(
-            _api_url("/explorer", {"sql": _pair_query(start_epoch, end_epoch)}),
+            _api_url("/explorer", {"sql": _pair_query(start_epoch, end_epoch, scope)}),
             logger=logger,
         )
     except RuntimeError as exc:
@@ -269,8 +268,8 @@ def _fetch_range(
             reason="request_timeout",
         )
         return _fetch_range(
-            start_epoch, midpoint, logger=logger
-        ) + _fetch_range(midpoint, end_epoch, logger=logger)
+            start_epoch, midpoint, logger=logger, scope=scope
+        ) + _fetch_range(midpoint, end_epoch, logger=logger, scope=scope)
 
     if not isinstance(payload, dict):
         raise RuntimeError("OpenDota Explorer returned a non-object response")
@@ -286,18 +285,21 @@ def _fetch_range(
                 startEpoch=start_epoch,
                 endEpoch=end_epoch,
                 midpointEpoch=midpoint,
-                reason=message[:200],
+                reason="query_timeout",
             )
             return _fetch_range(
-                start_epoch, midpoint, logger=logger
-            ) + _fetch_range(midpoint, end_epoch, logger=logger)
-        raise RuntimeError(f"OpenDota Explorer error: {message}")
+                start_epoch, midpoint, logger=logger, scope=scope
+            ) + _fetch_range(midpoint, end_epoch, logger=logger, scope=scope)
+        raise RuntimeError("OpenDota Explorer returned a query error")
 
     rows = payload.get("rows")
     if not isinstance(rows, list):
         raise RuntimeError("OpenDota Explorer response did not contain rows")
 
-    result = [row for row in rows if isinstance(row, dict)]
+    if (not rows or any(not isinstance(row, dict) for row in rows)
+            or payload.get("rowCount", len(rows)) != len(rows)):
+        raise RuntimeError("Incomplete or malformed OpenDota interval; retry without publishing")
+    result = rows
     log_event(
         logger,
         "opendota_chunk_success",
@@ -312,7 +314,7 @@ def _fetch_pair_rows(
     end_epoch: int,
     *,
     logger: logging.Logger,
-    scope: PatchScope = CURRENT_SCOPE,
+    scope: PatchScope,
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     start_epoch = scope.start_epoch
@@ -321,7 +323,7 @@ def _fetch_pair_rows(
     while start_epoch < end_epoch:
         chunk_index += 1
         chunk_end = min(start_epoch + QUERY_CHUNK_SECONDS, end_epoch)
-        chunk_rows = _fetch_range(start_epoch, chunk_end, logger=logger)
+        chunk_rows = _fetch_range(start_epoch, chunk_end, logger=logger, scope=scope)
         rows.extend(chunk_rows)
         log_event(
             logger,
@@ -594,7 +596,7 @@ def collect_stratz_history(
     collected_at: str,
     token: str,
     logger: logging.Logger,
-    scope: PatchScope = CURRENT_SCOPE,
+    scope: PatchScope,
 ) -> dict[str, Any] | None:
     # The old sampler skipped most candidates and cannot be continued as a
     # complete interval. Rebuild from the patch boundary on this transition.
@@ -603,6 +605,11 @@ def collect_stratz_history(
     start_epoch = previous["endExclusive"] if previous else scope.start_epoch
     if start_epoch >= end_epoch:
         return previous
+
+    # Avoid an expensive Explorer scan while STRATZ lacks the exact release.
+    version = game_version_id(scope.patch, token)
+    if previous and previous["gameVersionId"] != version:
+        raise RuntimeError("STRATZ game version changed without a patch change.")
 
     # Take every candidate in chronological order. The extra row defines a
     # whole-second boundary so a capped run never skips unprocessed matches.
@@ -617,7 +624,7 @@ LIMIT {STRATZ_CANDIDATE_LIMIT + 1}
 """.strip()
     data = _request_json(_api_url("/explorer", {"sql": sql}), logger=logger, attempts=3)
     rows = data.get("rows") if isinstance(data, dict) else None
-    if not isinstance(rows, list) or data.get("err"):
+    if not isinstance(rows, list) or data.get("err") or data.get("rowCount", len(rows)) != len(rows):
         raise RuntimeError("OpenDota did not return STRATZ candidate rows.")
     candidates: dict[int, int] = {}
     for row in rows:
@@ -645,9 +652,6 @@ LIMIT {STRATZ_CANDIDATE_LIMIT + 1}
             if previous else None
         )
 
-    version = game_version_id(scope.patch, token)
-    if previous and previous["gameVersionId"] != version:
-        raise RuntimeError("STRATZ game version changed without a patch change.")
     time.sleep(1)
     matches = fetch_matches(list(candidates), token)
     returned_ids = [match.get("id") for match in matches]
@@ -732,12 +736,16 @@ def project_stratz_history(
             "provenance": provenance,
         })
     payload[STRATZ_HISTORY_KEY] = history
+    # Keep a resumable aggregate, but never display an obsolete window.
+    headline_end = payload.get("scope", {}).get("observationWindowEndExclusive")
+    if headline_end and datetime.fromisoformat(headline_end).timestamp() - history["endExclusive"] > 36 * 3600:
+        evidence = []
     replace_stratz_evidence(payload, evidence)
     return len(evidence)
 
 
 def read_stratz_history(
-    payload: dict[str, Any], end_epoch: int, *, scope: PatchScope = CURRENT_SCOPE,
+    payload: dict[str, Any], end_epoch: int, *, scope: PatchScope,
 ) -> dict[str, Any] | None:
     history = payload.get(STRATZ_HISTORY_KEY)
     if (
@@ -760,7 +768,7 @@ def add_stratz_evidence(
     collected_at: str,
     token: str,
     logger: logging.Logger,
-    scope: PatchScope = CURRENT_SCOPE,
+    scope: PatchScope,
 ) -> int:
     history = collect_stratz_history(
         read_stratz_history(payload, end_epoch, scope=scope),
@@ -793,7 +801,7 @@ def read_previous_bundle(repo_root: Path) -> dict[str, Any]:
 
 
 def previous_stratz_evidence(
-    repo_root: Path, payload: dict[str, Any], end_epoch: int, *, scope: PatchScope = CURRENT_SCOPE,
+    repo_root: Path, payload: dict[str, Any], end_epoch: int, *, scope: PatchScope,
 ) -> list[dict[str, Any]]:
     previous = read_previous_bundle(repo_root)
     if previous.get("patch") != payload["patch"]:
@@ -828,7 +836,7 @@ def generate(
     now: datetime | None = None,
     logger: logging.Logger,
     stratz_token: str = "",
-    scope: PatchScope = CURRENT_SCOPE,
+    scope: PatchScope,
 ) -> dict[str, Any]:
     generated_at = now or datetime.now(timezone.utc)
     end_epoch = generation_end_epoch(generated_at)
@@ -849,7 +857,19 @@ def generate(
     catalog_slugs = _load_catalog(repo_root)
     hero_map = _load_opendota_hero_map(repo_root, catalog_slugs)
     rows = _fetch_pair_rows(end_epoch, logger=logger, scope=scope)
-    unknown = sorted({int(row[key]) for row in rows
+    if not rows:
+        raise RuntimeError("OpenDota returned no primary observations")
+    for row in rows:
+        if (any(type(row.get(key)) is not int or row[key] <= 0
+                for key in ("radiant_hero_id", "dire_hero_id", "matches"))
+                or row["radiant_hero_id"] == row["dire_hero_id"]):
+            raise RuntimeError("Malformed OpenDota matchup identity or sample size")
+        games, wins = row.get("immortal_matches"), row.get("immortal_radiant_wins")
+        if (type(games) is not int or type(wins) is not int or not 0 <= wins <= games <= row["matches"]
+                or type(row.get("radiant_wins")) is not int
+                or not 0 <= row["radiant_wins"] - wins <= row["matches"] - games):
+            raise RuntimeError("Invalid OpenDota Immortal subset")
+    unknown = sorted({row[key] for row in rows
                       for key in ("radiant_hero_id", "dire_hero_id")} - hero_map.keys())
     if unknown:
         raise RuntimeError(f"OpenDota returned unregistered hero IDs: {unknown}; synchronize roster before publishing")
@@ -883,6 +903,13 @@ def generate(
         positions, max_nearest_distance=MAX_LAYOUT_NEAREST_DISTANCE
     )
     metrics = layout_metrics(positions, weighted_edges)
+    # Layout-only edges may use 100+ observations. Never create an edge for an
+    # unobserved hero just to meet a coverage target.
+    eligible = {slug for edge in layout_fallback_candidates for slug in (edge.source, edge.target)}
+    covered = {slug for edge in layout_relationships for slug in (edge.source, edge.target)}
+    if eligible != covered:
+        raise RuntimeError("Layout omitted heroes with eligible matchup evidence")
+    metrics["heroesWithoutLayoutEvidence"] = sorted(catalog_slugs - eligible)
 
     qualifying_pair_count = sum(
         1 for pair in pairs if pair.matches >= scope.minimum_sample
@@ -1091,6 +1118,7 @@ def main() -> None:
         default=Path("public/data/current-matchups.json"),
     )
     parser.add_argument("--verbose", action="store_true")
+    parser.add_argument("--check-scope", action="store_true", help="Verify the generated patch before merging")
     args = parser.parse_args()
 
     logger = configure_logging(verbose=args.verbose)
@@ -1108,6 +1136,10 @@ def main() -> None:
             previous=previous, now=now,
         )
         log_event(logger, "patch_resolved", patch=scope.patch, windowStart=scope.start_iso)
+        if args.check_scope:
+            if scope != previous:
+                raise RuntimeError("Patch changed during validation; regenerate before merging.")
+            return
         payload = generate(
             repo_root, now=now, logger=logger,
             stratz_token=os.getenv("STRATZ_API_TOKEN", "").strip(), scope=scope,
@@ -1120,10 +1152,12 @@ def main() -> None:
         if confirmed != scope:
             raise RuntimeError("Patch changed during generation; discard mixed snapshot and retry.")
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_text(
+        temporary = output_path.with_suffix(".json.tmp")
+        temporary.write_text(
             json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
+        temporary.replace(output_path)
         log_event(
             logger,
             "output_written",

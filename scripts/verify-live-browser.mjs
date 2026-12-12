@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { chromium } from "@playwright/test";
 
 const siteUrl = process.env.SITE_URL;
@@ -14,6 +14,7 @@ if (!expectedBuildSha) {
   process.exit(1);
 }
 
+const snapshot = JSON.parse(readFileSync("public/data/current-matchups.json", "utf8"));
 const attempts = 12;
 const retryDelayMs = 5_000;
 const outputDir = "artifacts/live-site";
@@ -53,6 +54,12 @@ for (let attempt = 1; attempt <= attempts; attempt += 1) {
   });
 
   try {
+    let loadedSnapshot;
+    page.on("response", async (response) => {
+      if (new URL(response.url()).pathname.endsWith("/data/current-matchups.json") && response.ok()) {
+        loadedSnapshot = await response.json().catch(() => undefined);
+      }
+    });
     const response = await page.goto(siteUrl, {
       waitUntil: "networkidle",
       timeout: 30_000
@@ -64,6 +71,14 @@ for (let attempt = 1; attempt <= attempts; attempt += 1) {
 
     const heading = page.getByRole("heading", { name: "DotaGraph" });
     await heading.waitFor({ state: "visible", timeout: 8_000 });
+
+    await page.locator(".hero-node").first().waitFor({ state: "visible", timeout: 8_000 });
+    const count = await page.locator(".hero-node").count();
+    if (count !== snapshot.coverage.catalogHeroCount || loadedSnapshot?.patch !== snapshot.patch ||
+        loadedSnapshot?.generatedAt !== snapshot.generatedAt) {
+      throw new Error("The live snapshot or rendered roster differs from the tested build.");
+    }
+    console.log(`Rendered ${count} heroes on patch ${snapshot.patch}, generated ${snapshot.generatedAt}.`);
 
     const result = await page.evaluate(() => ({
       buildSha: document.documentElement.dataset.dotagraphBuild ?? "",

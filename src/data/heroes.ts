@@ -4,6 +4,8 @@ import heroCatalog from "./heroCatalog.json" with { type: "json" };
 interface HeroSeed {
   slug: string;
   name: string;
+  previousNames?: string[];
+  aliases?: string[];
 }
 
 export interface GeneratedHeroStat {
@@ -173,8 +175,10 @@ const slugifyName = (name: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
 
+const originalNames = new Map(HERO_CATALOG.map((hero) => [hero.slug, hero.previousNames?.[0]]));
+
 export const heroIdForSlug = (slug: string, name: string) =>
-  DISPLAY_ID_OVERRIDES[slug] ?? slugifyName(name);
+  DISPLAY_ID_OVERRIDES[slug] ?? slugifyName(originalNames.get(slug) ?? name);
 
 export function buildHeroes({ positions, heroStats }: GeneratedHeroInputs): Hero[] {
   return HERO_CATALOG.map((seed, spriteIndex) => {
@@ -188,7 +192,7 @@ export function buildHeroes({ positions, heroStats }: GeneratedHeroInputs): Hero
       id: heroIdForSlug(seed.slug, seed.name),
       slug: seed.slug,
       name: seed.name,
-      aliases: ALIASES[seed.slug] ?? [],
+      aliases: [...new Set([...(ALIASES[seed.slug] ?? []), ...(seed.previousNames ?? []), ...(seed.aliases ?? [])])],
       spriteIndex,
       x: point.x,
       y: point.y,

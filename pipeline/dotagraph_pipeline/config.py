@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from math import ceil
 import re
@@ -20,16 +20,6 @@ class PatchScope:
     minimum_sample: int = 500
     layout_fallback_minimum_sample: int = 100
     max_visible_per_direction: int = 5
-
-
-# OpenDota dotaconstants patch 61: 2026-11-18T21:28:07.019Z.
-# Match start_time is integer seconds; round up to exclude pre-patch matches.
-# https://github.com/odota/dotaconstants/blob/master/build/patch.json
-CURRENT_SCOPE = PatchScope(
-    patch="7.42",
-    start_iso="2026-11-18T21:28:08Z",
-    start_epoch=1795037288,
-)
 
 
 def generation_end_epoch(now: datetime | None = None) -> int:
@@ -53,7 +43,7 @@ def _patch_number(name: object) -> tuple[int, int, str]:
 
 
 def _scope_for_boundary(name: str, epoch: int) -> PatchScope:
-    return replace(CURRENT_SCOPE, patch=name, start_epoch=epoch,
+    return PatchScope(patch=name, start_epoch=epoch,
                    start_iso=datetime.fromtimestamp(epoch, timezone.utc).isoformat().replace("+00:00", "Z"))
 
 
@@ -66,7 +56,7 @@ def scope_from_snapshot(snapshot: dict) -> PatchScope:
     return _scope_for_boundary(name, int(boundary.timestamp()))
 
 
-def resolve_patch_scope(rows: object, *, previous: PatchScope, now: datetime) -> PatchScope:
+def resolve_patch_scope(rows: object, *, previous: PatchScope | None, now: datetime) -> PatchScope:
     """Resolve the latest numbered OpenDota patch, failing closed on rollback or bad metadata."""
     if not isinstance(rows, list) or not rows or now.tzinfo is None:
         raise ValueError("Invalid patch registry")
@@ -96,6 +86,8 @@ def resolve_patch_scope(rows: object, *, previous: PatchScope, now: datetime) ->
             raise ValueError("Inconsistent patch registry ordering")
     _, version, name, date = releases[-1]
     result = _scope_for_boundary(name, ceil(date.timestamp()))
+    if previous is None:
+        return result
     previous_version = _patch_number(previous.patch)
     if (version < previous_version or result.start_epoch < previous.start_epoch
             or (version == previous_version and result.start_epoch != previous.start_epoch)
@@ -108,7 +100,7 @@ VALVE_PATCH_LIST_URL = "https://www.dota2.com/datafeed/patchnoteslist"
 
 def resolve_release_scope(registry: object, valve: object, *, previous: PatchScope, now: datetime) -> PatchScope:
     """Combine the official patch list with precise numbered-patch boundaries."""
-    numbered = resolve_patch_scope(registry, previous=CURRENT_SCOPE, now=now)
+    numbered = resolve_patch_scope(registry, previous=None, now=now)
     if not isinstance(valve, dict) or valve.get("success") is not True:
         raise ValueError("Valve patch list was unsuccessful")
     rows = valve.get("patches")
@@ -136,8 +128,11 @@ def resolve_release_scope(registry: object, valve: object, *, previous: PatchSco
     # rollout second (compare 7.42 against OpenDota's measured boundary).
     # If there is no precise matching boundary, exclude the following 24h.
     if latest == previous_version:
-        if previous.start_epoch < announced:
-            raise ValueError("Published patch boundary precedes Valve release day")
+        # A conservative initial cut may be later than a subsequently indexed
+        # exact release. Never widen it or accept a later rollout silently.
+        required = numbered.start_epoch if numbered.patch == name else announced + 86400
+        if not announced <= required <= previous.start_epoch <= announced + 86400:
+            raise ValueError("Published patch boundary conflicts with release metadata")
         return previous
     if numbered.patch == name:
         if not announced <= numbered.start_epoch <= announced + 86400:

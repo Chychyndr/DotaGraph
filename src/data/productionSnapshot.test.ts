@@ -174,6 +174,30 @@ describe("buildDatasetFromProductionSnapshot", () => {
     }
   );
 
+  it("preserves an unobserved hero but rejects a missing or inconsistent statistics record", () => {
+    const raw = snapshot();
+    const hero = heroCatalog.find((item) => item.slug === "abaddon")!;
+    raw.heroStats[hero.slug].matchCount++;
+    expect(buildDatasetFromProductionSnapshot(raw).ok).toBe(false);
+    delete raw.heroStats[hero.slug];
+    expect(buildDatasetFromProductionSnapshot(raw).ok).toBe(false);
+    const result = buildDatasetFromProductionSnapshot({
+      ...raw, heroStats: { ...raw.heroStats, [hero.slug]: null }
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.data.heroes.find((item) => item.slug === hero.slug)?.overallWinRate).toBeUndefined();
+    }
+  });
+
+  it("rejects foreign patches and out-of-window evidence", () => {
+    for (const change of [{ patch: "8.00" }, { observationWindowStart: "2026-09-10T00:00:00Z" }]) {
+      const raw = snapshot();
+      Object.assign(raw.evidenceObservations[0].scope, change);
+      expect(buildDatasetFromProductionSnapshot(raw).ok).toBe(false);
+    }
+  });
+
   it("accepts HTTP provenance links", () => {
     const raw = snapshot();
     raw.provenance.sourceUrl = "http://www.opendota.com/";
@@ -200,6 +224,7 @@ describe("buildDatasetFromProductionSnapshot", () => {
   ])("rejects an impossible headline window ending at %s", (end, issue) => {
     const raw = snapshot();
     raw.scope.observationWindowEndExclusive = end;
+    raw.evidenceObservations = [];
 
     expect(buildDatasetFromProductionSnapshot(raw, Date.parse("2026-09-19T09:00:00Z"))).toEqual({
       ok: false,

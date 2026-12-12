@@ -28,7 +28,8 @@ from dotagraph_pipeline.generate_current_bundle import (
     generate,
     previous_stratz_evidence,
 )
-from dotagraph_pipeline.config import CURRENT_SCOPE, scope_from_snapshot
+from patch_fixture import FIXTURE_SCOPE
+from dotagraph_pipeline.config import scope_from_snapshot
 from dotagraph_pipeline.layout import layout_metrics
 from dotagraph_pipeline.logging_utils import configure_logging
 from dotagraph_pipeline.ranking import RankedRelationship
@@ -37,13 +38,29 @@ from dotagraph_pipeline.ranking import RankedRelationship
 class CurrentBundleTests(unittest.TestCase):
     def test_current_patch_query_uses_consistent_post_release_boundary(self) -> None:
         self.assertEqual(
-            int(datetime.fromisoformat(CURRENT_SCOPE.start_iso).timestamp()),
-            CURRENT_SCOPE.start_epoch,
+            int(datetime.fromisoformat(FIXTURE_SCOPE.start_iso).timestamp()),
+            FIXTURE_SCOPE.start_epoch,
         )
-        self.assertEqual(CURRENT_SCOPE.start_epoch, 1795037288)
-        query = _pair_query(CURRENT_SCOPE.start_epoch, CURRENT_SCOPE.start_epoch + 86400)
+        self.assertEqual(FIXTURE_SCOPE.start_epoch, 1795037288)
+        query = _pair_query(FIXTURE_SCOPE.start_epoch, FIXTURE_SCOPE.start_epoch + 86400, FIXTURE_SCOPE)
         self.assertIn("start_time >= 1795037288", query)
         self.assertIn("start_time < 1795123688", query)
+
+    def test_bad_interval_never_silently_disappears(self):
+        for payload in [{"rows": []}, {"rows": [None]}, {"rowCount": 2, "rows": [{}]}]:
+            with patch("dotagraph_pipeline.generate_current_bundle._request_json", return_value=payload):
+                with self.assertRaisesRegex(RuntimeError, "Incomplete"):
+                    _fetch_range(0, 3600, scope=FIXTURE_SCOPE, logger=configure_logging())
+
+    def test_http_date_retry_after_and_long_service_unavailability(self):
+        with patch("time.time", return_value=0):
+            self.assertEqual(_retry_after_seconds("{}", {"Retry-After": "Thu, 01 Jan 1970 00:01:30 GMT"}), 90)
+        error = HTTPError("https://example.test", 503, "failed", {"Retry-After": "500"}, BytesIO(b"private"))
+        with patch("dotagraph_pipeline.generate_current_bundle.urlopen", side_effect=error) as request:
+            with self.assertRaisesRegex(RuntimeError, "later retry") as exc:
+                _request_json("https://example.test", logger=configure_logging())
+            self.assertNotIn("private", str(exc.exception))
+            request.assert_called_once()
 
     def test_retry_after_seconds_reads_provider_hint(self) -> None:
         self.assertEqual(
@@ -131,7 +148,7 @@ class CurrentBundleTests(unittest.TestCase):
     def test_timeout_splits_two_hour_window(self) -> None:
         with patch("dotagraph_pipeline.generate_current_bundle._request_json",
                    side_effect=[RuntimeError("Query read timeout"), {"rows": [{"part": 1}]}, {"rows": [{"part": 2}]}]) as request:
-            self.assertEqual(_fetch_range(0, 7200, logger=configure_logging()),
+            self.assertEqual(_fetch_range(0, 7200, scope=FIXTURE_SCOPE, logger=configure_logging()),
                              [{"part": 1}, {"part": 2}])
         self.assertEqual(request.call_count, 3)
 
@@ -140,7 +157,7 @@ class CurrentBundleTests(unittest.TestCase):
         rows = [dict(self.production_pair_rows()[0], dire_hero_id=999999)]
         with patch("dotagraph_pipeline.generate_current_bundle._fetch_pair_rows", return_value=rows):
             with self.assertRaisesRegex(RuntimeError, "unregistered hero IDs.*999999"):
-                generate(repo_root, now=datetime(2026, 11, 20, tzinfo=timezone.utc), logger=configure_logging())
+                generate(repo_root, scope=FIXTURE_SCOPE, now=datetime(2026, 11, 20, tzinfo=timezone.utc), logger=configure_logging())
 
     def test_normalize_pairs_merges_radiant_and_dire(self) -> None:
         rows = [
@@ -163,7 +180,7 @@ class CurrentBundleTests(unittest.TestCase):
         self.assertEqual(pairs[0].first_wins, 580)
 
     def test_pair_query_collects_immortal_subset_without_second_request(self) -> None:
-        query = _pair_query(1, 2)
+        query = _pair_query(1, 2, FIXTURE_SCOPE)
 
         self.assertIn("avg_rank_tier >= 60", query)
         self.assertIn("avg_rank_tier >= 80", query)
@@ -283,9 +300,9 @@ class CurrentBundleTests(unittest.TestCase):
             )
         )
         snapshot_scope = scope_from_snapshot(payload)
-        self.assertGreaterEqual(snapshot_scope.start_epoch, CURRENT_SCOPE.start_epoch)
-        if snapshot_scope.patch == CURRENT_SCOPE.patch:
-            self.assertEqual(snapshot_scope.start_epoch, CURRENT_SCOPE.start_epoch)
+        self.assertGreaterEqual(snapshot_scope.start_epoch, FIXTURE_SCOPE.start_epoch)
+        if snapshot_scope.patch == FIXTURE_SCOPE.patch:
+            self.assertEqual(snapshot_scope.start_epoch, FIXTURE_SCOPE.start_epoch)
         for observation in payload.get("evidenceObservations", []):
             self.assertEqual(observation["scope"]["patch"], snapshot_scope.patch)
         if "stratzImmortalHistory" in payload:
@@ -311,8 +328,15 @@ class CurrentBundleTests(unittest.TestCase):
 
         catalog = json.loads((repo_root / "src/data/heroCatalog.json").read_text(encoding="utf-8"))
         self.assertEqual(set(positions), {hero["slug"] for hero in catalog})
-        self.assertEqual(metrics["coveredNodeCount"], len(catalog))
-        self.assertEqual(metrics["isolatedNodeCount"], 0)
+        missing = metrics.get("heroesWithoutLayoutEvidence", [])
+        self.assertTrue(set(missing) <= set(positions))
+        self.assertTrue(set(missing).isdisjoint(
+            row[key] for row in payload["relationships"] for key in ("sourceSlug", "targetSlug")
+        ))
+        self.assertEqual(metrics["coveredNodeCount"], len(catalog) - len(set(missing)))
+        self.assertEqual(metrics["isolatedNodeCount"], len(set(missing)))
+        self.assertTrue(payload["relationships"])
+        self.assertEqual(set(payload["heroStats"]), set(positions))
         self.assertGreaterEqual(metrics["minimumNodeDistance"], 67.0)
         self.assertGreaterEqual(metrics["medianNearestNodeDistance"], 67.0)
         self.assertLessEqual(metrics["maxNearestNodeDistance"], 96.0)
@@ -352,7 +376,7 @@ class CurrentBundleTests(unittest.TestCase):
             },
         ]
 
-    def test_generate_emits_742_production_contract(self) -> None:
+    def test_generate_emits_production_contract(self) -> None:
         repo_root = Path(__file__).resolve().parents[2]
         now = datetime(2026, 11, 20, 8, 0, tzinfo=timezone.utc)
         rows = self.production_pair_rows()
@@ -363,13 +387,15 @@ class CurrentBundleTests(unittest.TestCase):
         ):
             payload = generate(
                 repo_root,
-                now=now,
+                scope=FIXTURE_SCOPE, now=now,
                 logger=configure_logging(),
             )
 
         self.assertEqual(payload["schemaVersion"], 2)
         self.assertEqual(payload["kind"], "current-production-matchups")
-        self.assertEqual(payload["patch"], "7.42")
+        self.assertEqual(payload["patch"], FIXTURE_SCOPE.patch)
+        self.assertIsNone(payload["heroStats"]["abaddon"])
+        self.assertIn("abaddon", payload["layoutMetrics"]["heroesWithoutLayoutEvidence"])
         self.assertEqual(
             payload["scope"]["observationWindowStart"],
             "2026-11-18T21:28:08Z",
@@ -419,8 +445,8 @@ class CurrentBundleTests(unittest.TestCase):
         }
         payload["relationships"] = [{"sourceSlug": "axe", "targetSlug": "viper"}]
         history = {
-            "patch": CURRENT_SCOPE.patch, "gameVersionId": 190,
-            "start": CURRENT_SCOPE.start_epoch, "endExclusive": CURRENT_SCOPE.start_epoch + 1,
+            "patch": FIXTURE_SCOPE.patch, "gameVersionId": 190,
+            "start": FIXTURE_SCOPE.start_epoch, "endExclusive": FIXTURE_SCOPE.start_epoch + 1,
             "collectedAt": "2026-11-18T21:29:08Z", "matchCount": 1,
             "pairs": [[2, 47, 1, 1]],
         }
@@ -429,9 +455,9 @@ class CurrentBundleTests(unittest.TestCase):
             return_value=history,
         ):
             count = add_stratz_evidence(
-                payload, {2: "axe", 47: "viper"}, end_epoch=CURRENT_SCOPE.start_epoch + 7201,
+                payload, {2: "axe", 47: "viper"}, end_epoch=FIXTURE_SCOPE.start_epoch + 7201,
                 collected_at="2026-11-18T23:28:09Z", token="test-token",
-                logger=configure_logging(),
+                scope=FIXTURE_SCOPE, logger=configure_logging(),
             )
         self.assertEqual(count, 1)
         self.assertEqual(payload["evidenceObservations"][0], {"provider": "OpenDota"})
@@ -444,7 +470,7 @@ class CurrentBundleTests(unittest.TestCase):
         fresh = {
             **relationships[0], "provider": "STRATZ",
             "scope": {
-                "patch": CURRENT_SCOPE.patch, "rankScope": "immortal",
+                "patch": FIXTURE_SCOPE.patch, "rankScope": "immortal",
                 "observationWindowEndExclusive": "2026-11-19T12:00:00Z",
             },
         }
@@ -457,16 +483,16 @@ class CurrentBundleTests(unittest.TestCase):
             snapshot = root / "public/data/current-matchups.json"
             snapshot.parent.mkdir(parents=True)
             snapshot.write_text(json.dumps({
-                "patch": CURRENT_SCOPE.patch,
+                "patch": FIXTURE_SCOPE.patch,
                 "evidenceObservations": [fresh, stale, old_patch, dict(fresh, targetSlug="lion")],
             }), encoding="utf-8")
             self.assertEqual(previous_stratz_evidence(
-                root, {"patch": CURRENT_SCOPE.patch, "relationships": relationships}, end,
+                root, {"patch": FIXTURE_SCOPE.patch, "relationships": relationships}, end, scope=FIXTURE_SCOPE,
             ), [fresh])
 
     def test_stratz_evidence_confirms_patch_and_keeps_headline_direction(self) -> None:
         module = "dotagraph_pipeline.generate_current_bundle"
-        start = CURRENT_SCOPE.start_epoch
+        start = FIXTURE_SCOPE.start_epoch
         end = start + 60
         players = [
             {"heroId": hero, "isRadiant": hero <= 5} for hero in range(1, 11)
@@ -492,7 +518,7 @@ class CurrentBundleTests(unittest.TestCase):
         ):
             history = collect_stratz_history(
                 None, end_epoch=end, collected_at="2026-11-18T21:29:08Z",
-                token="test-token", logger=configure_logging(),
+                token="test-token", scope=FIXTURE_SCOPE, logger=configure_logging(),
             )
             self.assertIsNotNone(history)
             self.assertIn("avg_rank_tier%20%3D%2075", discovery.call_args.args[0].replace("+", "%20"))
@@ -502,7 +528,7 @@ class CurrentBundleTests(unittest.TestCase):
             # A replay of the same endpoint cannot re-fetch or double count.
             self.assertIs(collect_stratz_history(
                 history, end_epoch=end, collected_at="2026-11-18T21:29:08Z",
-                token="test-token", logger=configure_logging(),
+                token="test-token", scope=FIXTURE_SCOPE, logger=configure_logging(),
             ), history)
             self.assertEqual(fetch.call_count, 1)
 
@@ -511,7 +537,7 @@ class CurrentBundleTests(unittest.TestCase):
             fetch.return_value = [dict(match, id=102, didRadiantWin=False)]
             combined = collect_stratz_history(
                 history, end_epoch=end + 60, collected_at="2026-11-18T21:30:08Z",
-                token="test-token", logger=configure_logging(),
+                token="test-token", scope=FIXTURE_SCOPE, logger=configure_logging(),
             )
             fetch.assert_called_with([102], "test-token")
 
@@ -525,10 +551,10 @@ class CurrentBundleTests(unittest.TestCase):
         self.assertEqual(evidence[0]["provider"], "STRATZ")
         self.assertEqual(evidence[0]["sampleSize"], 2)
         self.assertEqual(evidence[0]["sourceWinRate"], 0.5)
-        self.assertEqual(evidence[0]["scope"]["patch"], CURRENT_SCOPE.patch)
+        self.assertEqual(evidence[0]["scope"]["patch"], FIXTURE_SCOPE.patch)
         self.assertIsNone(read_stratz_history({
             "stratzImmortalHistory": dict(combined, patch="7.41f"),
-        }, end + 60))
+        }, end + 60, scope=FIXTURE_SCOPE))
 
     def test_generate_warns_when_immortal_evidence_is_empty(self) -> None:
         repo_root = Path(__file__).resolve().parents[2]
@@ -543,7 +569,7 @@ class CurrentBundleTests(unittest.TestCase):
             "dotagraph_pipeline.generate_current_bundle._fetch_pair_rows",
             return_value=rows,
         ), self.assertLogs(logger, level="WARNING") as logs:
-            payload = generate(repo_root, now=now, logger=logger)
+            payload = generate(repo_root, scope=FIXTURE_SCOPE, now=now, logger=logger)
 
         self.assertTrue(payload["relationships"])
         self.assertEqual(payload["evidenceObservations"], [])
@@ -583,7 +609,7 @@ class RankComparisonTests(unittest.TestCase):
 class ImmortalIntervalTests(unittest.TestCase):
     def setUp(self):
         self.module = "dotagraph_pipeline.generate_current_bundle"
-        self.start = CURRENT_SCOPE.start_epoch
+        self.start = FIXTURE_SCOPE.start_epoch
         self.end = self.start + 100
         self.match = {
             "id": 1, "gameVersionId": 190, "rank": 80, "bracket": 8,
@@ -600,10 +626,18 @@ class ImmortalIntervalTests(unittest.TestCase):
             patch(f"{self.module}.STRATZ_CANDIDATE_LIMIT", limit),
         ):
             result = collect_stratz_history(
-                previous, end_epoch=self.end, collected_at=CURRENT_SCOPE.start_iso,
-                token="test-token", logger=configure_logging(),
+                previous, end_epoch=self.end, collected_at=FIXTURE_SCOPE.start_iso,
+                token="test-token", scope=FIXTURE_SCOPE, logger=configure_logging(),
             )
             return result, discovery.call_args.args[0], fetch
+
+    def test_missing_version_avoids_expensive_discovery(self):
+        with (patch(f"{self.module}.game_version_id", side_effect=RuntimeError("provider behind")),
+              patch(f"{self.module}._request_json") as discovery,
+              self.assertRaisesRegex(RuntimeError, "provider behind")):
+            collect_stratz_history(None, end_epoch=self.end, collected_at=FIXTURE_SCOPE.start_iso,
+                                   token="test-token", logger=configure_logging(), scope=FIXTURE_SCOPE)
+        discovery.assert_not_called()
 
     def test_cap_keeps_whole_second_and_resumes_without_loss_or_double_count(self):
         rows = [{"match_id": i, "start_time": self.start + second} for i, second in [(1, 0), (2, 1), (3, 1)]]

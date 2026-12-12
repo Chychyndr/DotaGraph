@@ -25,9 +25,13 @@ It:
 6. opens a pull request, dispatches full CI for that branch, and waits for it to pass;
 7. merges the validated pull request and explicitly dispatches `CI` on `main` so Pages deployment still runs even though the merge was performed with `GITHUB_TOKEN`.
 
-The default branch requires pull requests, so scheduled refreshes never push generated data directly to `main`. Each refresh uses a short-lived automation branch and pull request, validates that exact branch with the normal `CI` workflow, merges only after CI succeeds, then explicitly dispatches `CI` on `main`. The explicit main dispatch is required because GitHub suppresses ordinary workflow chaining for events created with `GITHUB_TOKEN`. A successful main CI run then triggers the Pages workflow below through `workflow_run`, keeping automated refreshes behind the same validation and live-browser deployment gates as ordinary code changes.
+Before merging, the updater checks the latest main revision, patch boundary and roster against the validated data branch. A change aborts publication. The scheduled job retries from the published snapshot. Only the updater dispatches Pages after automated main CI. Ordinary pushes to main use the automatic Pages trigger, which defers changes to data-sensitive code until regeneration succeeds.
 
-The refresh also synchronizes the append-only hero catalog and ID mapping from the approved OpenDota dotaconstants hero registry before generation and rechecks it afterward. Existing identity and order are retained; missing or changed IDs fail closed. The catalog, ID map and numeric snapshot are committed together, and CI rebuilds the portrait atlas from that catalog. A failed refresh leaves the previous deployment intact. OpenDota minute-level HTTP 429 responses wait at least 60 seconds before retrying; consecutive daily chunks are spaced by 10 seconds. Known database-pool exhaustion errors also trigger a 60-second cooldown, ordinary invalid requests fail immediately, and timed-out query windows can split down to one hour.
+The catalog, numeric mapping and snapshot travel together. The updater preserves catalog order and former names for search and stable links. An ID removal, reassignment, conflicting name or unsupported portrait path stops publication for review. The atlas cache depends on the patch, catalog, geometry and generator. Heroes without observations receive positions and no invented edges.
+
+A provider cooldown beyond the retry budget defers the refresh. Explorer queries cover disjoint daily ranges with ten seconds between days. Timeouts split ranges and rate limits or database saturation trigger at least a minute of cooldown. Requerying the primary window includes provider corrections. STRATZ checks version compatibility before candidate discovery. Its last completed aggregate remains resumable. Evidence over 36 hours behind the headline window stays hidden.
+
+Dependabot opens monthly maintenance PRs for npm, uv and GitHub Actions. Review the pinned action revisions and security reports before merging. Dependency PRs never qualify for the data updater's automatic merge.
 
 ## Deployment sequence
 
@@ -39,7 +43,7 @@ The refresh also synchronizes the append-only hero catalog and ID mapping from t
 6. The compiled artifact is tagged with the exact Git commit SHA.
 7. The artifact is validated and deployed.
 8. A fresh Chromium browser opens the public canonical URL.
-9. Deployment verification waits until the page renders DotaGraph and exposes the exact expected build SHA.
+9. Chromium checks the exact build SHA, patch, generation timestamp and rendered hero count. A failed live check reports a deployment failure. It does not roll back an already published Pages artifact.
 
 CI and post-deployment verification run Playwright on GitHub's Ubuntu 26.04 image. The jobs use the image's system libraries and download the Chromium build selected by the locked Playwright version.
 
