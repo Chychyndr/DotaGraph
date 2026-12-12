@@ -55,3 +55,30 @@ class ImmortalCommandTests(unittest.TestCase):
                 with patch('sys.argv', ['collect_immortal.py', '--input', str(output)]):
                     main()
                 self.assertEqual(json.loads(output.read_text())['stratzImmortalHistory']['matchCount'], 2000)
+
+    def test_saves_historical_progress_when_recent_sample_fails_in_same_iteration(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "public/data/current-matchups.json"
+            source.parent.mkdir(parents=True)
+            source.write_text(json.dumps({
+                "patch": FIXTURE_SCOPE.patch,
+                "scope": {"observationWindowStart": FIXTURE_SCOPE.start_iso,
+                          "observationWindowEndExclusive": "2026-11-20T12:00:00Z"},
+            }))
+            def fail(payload, *args, **kwargs):
+                payload["stratzImmortalHistory"] = {"matchCount": 308, "pendingCount": 2}
+                raise RuntimeError("recent sample unavailable")
+            with (
+                patch("scripts.collect_immortal.Path.cwd", return_value=root),
+                patch("scripts.collect_immortal._load_catalog", return_value=set()),
+                patch("scripts.collect_immortal._load_opendota_hero_map", return_value={}),
+                patch.dict("os.environ", {"STRATZ_API_TOKEN": "test-token"}),
+                patch("sys.argv", ["collect_immortal.py", "--intervals", "1"]),
+                patch("scripts.collect_immortal.add_stratz_evidence", side_effect=fail),
+                self.assertRaisesRegex(RuntimeError, "recent sample unavailable"),
+            ):
+                main()
+            output = root / "artifacts/immortal/current-matchups.json"
+            self.assertEqual(json.loads(output.read_text())["stratzImmortalHistory"],
+                             {"matchCount": 308, "pendingCount": 2})
