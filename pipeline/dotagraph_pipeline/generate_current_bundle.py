@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import json
 import logging
 import os
+import sqlite3
 from pathlib import Path
 import time
 from typing import Any
@@ -25,7 +26,8 @@ from .layout import (
 from .logging_utils import configure_logging, log_event
 from .ranking import PairObservation, RankedRelationship, hero_totals, rank_relationships
 
-from .stratz_preview import verified_immortal_pairs, fetch_matches, game_version_id, retry_after_seconds
+from .stratz_budget import verified_counts
+from .stratz_preview import IncompleteMatch, PairCount, verified_immortal_pairs, fetch_matches, game_version_id, retry_after_seconds
 
 
 OPENDOTA_BASE_URL = "https://api.opendota.com/api"
@@ -584,7 +586,7 @@ def _iso_from_epoch(epoch: int) -> str:
 
 
 STRATZ_SETTLEMENT_SECONDS = 2 * 60 * 60
-STRATZ_CANDIDATE_LIMIT = 20_000
+STRATZ_CANDIDATE_LIMIT = 600
 STRATZ_COLLECTION_MODE = "complete-intervals-bulk"
 STRATZ_HISTORY_KEY = "stratzImmortalHistory"
 
@@ -597,12 +599,20 @@ def collect_stratz_history(
     token: str,
     logger: logging.Logger,
     scope: PatchScope,
+    recent: bool = False,
+    cache_verified: bool = False,
 ) -> dict[str, Any] | None:
     # The old sampler skipped most candidates and cannot be continued as a
     # complete interval. Rebuild from the patch boundary on this transition.
     if previous and previous.get("collectionMode") != STRATZ_COLLECTION_MODE:
         previous = None
     start_epoch = previous["endExclusive"] if previous else scope.start_epoch
+    limit = STRATZ_CANDIDATE_LIMIT
+    if recent:
+        if previous is not None:
+            raise ValueError("A recent interval cannot advance a historical checkpoint.")
+        start_epoch = max(start_epoch, end_epoch - 3 * 3600)
+        limit = min(limit, 240)
     if start_epoch >= end_epoch:
         return previous
 
@@ -620,7 +630,7 @@ WHERE avg_rank_tier = 75
   AND game_mode = {scope.game_mode} AND lobby_type = {scope.lobby_type}
   AND array_length(radiant_team, 1) = 5 AND array_length(dire_team, 1) = 5
 ORDER BY start_time, match_id
-LIMIT {STRATZ_CANDIDATE_LIMIT + 1}
+LIMIT {limit + 1}
 """.strip()
     data = _request_json(_api_url("/explorer", {"sql": sql}), logger=logger, attempts=3)
     rows = data.get("rows") if isinstance(data, dict) else None
@@ -639,8 +649,8 @@ LIMIT {STRATZ_CANDIDATE_LIMIT + 1}
             candidates[match_id] = started
     ordered = sorted(candidates.items(), key=lambda row: (row[1], row[0]))
     requested_end = end_epoch
-    if len(ordered) > STRATZ_CANDIDATE_LIMIT:
-        end_epoch = ordered[STRATZ_CANDIDATE_LIMIT][1]
+    if len(ordered) > limit:
+        end_epoch = ordered[limit][1]
         if end_epoch <= start_epoch:
             raise RuntimeError("Too many candidates in one second; checkpoint unchanged.")
         ordered = [(match_id, started) for match_id, started in ordered if started < end_epoch]
@@ -658,27 +668,38 @@ LIMIT {STRATZ_CANDIDATE_LIMIT + 1}
     }
     # Keep whole seconds together. A failed later group must not discard
     # already verified groups or advance beyond an incomplete response.
+    deferred = indexing = False
     processed = accepted = 0
     deadline = time.monotonic() + 15 * 60
     while processed < len(ordered):
         if processed and time.monotonic() >= deadline:
             end_epoch = ordered[processed][1]
             break
-        stop = min(processed + 1000, len(ordered))
+        stop = processed + 1
         while stop < len(ordered) and ordered[stop - 1][1] == ordered[stop][1]:
             stop += 1
         ids = [match_id for match_id, _ in ordered[processed:stop]]
         try:
-            time.sleep(1)
-            matches = fetch_matches(ids, token)
-            returned_ids = [match.get("id") for match in matches]
-            if len(returned_ids) != len(ids) or set(returned_ids) != set(ids):
-                raise RuntimeError("STRATZ did not return the complete candidate interval.")
-            counts = verified_immortal_pairs(matches, version)
-        except RuntimeError as exc:
+            def lookup(batch):
+                matches = fetch_matches(batch, token)
+                returned_ids = [match.get("id") for match in matches]
+                if len(returned_ids) != len(batch) or set(returned_ids) != set(batch):
+                    raise RuntimeError("STRATZ did not return the complete candidate interval.")
+                return verified_immortal_pairs(matches, version)
+
+            if cache_verified:
+                counts = {key: PairCount(*values) for key, values in verified_counts(ids, version, lookup).items()}
+            else:
+                counts = lookup(ids)
+        except (RuntimeError, OSError, sqlite3.Error, ValueError, TypeError) as exc:
             if not processed:
+                if isinstance(exc, IncompleteMatch) and previous:
+                    log_event(logger, "stratz_index_pending", level=logging.WARNING, detail=str(exc))
+                    return dict(previous, deferred=True, indexing=True, backlogSeconds=requested_end - start_epoch)
                 raise
             end_epoch = ordered[processed][1]
+            deferred = True
+            indexing = isinstance(exc, IncompleteMatch)
             log_event(logger, "stratz_interval_deferred", level=logging.WARNING, detail=str(exc))
             break
         accepted += sum(pair.matches for pair in counts.values()) // 25
@@ -697,7 +718,9 @@ LIMIT {STRATZ_CANDIDATE_LIMIT + 1}
     return {
         "patch": scope.patch,
         "gameVersionId": version,
-        "collectionMode": STRATZ_COLLECTION_MODE,
+        "collectionMode": "recent-interval" if recent else STRATZ_COLLECTION_MODE,
+        "deferred": deferred,
+        "indexing": indexing,
         "candidateCount": (previous.get("candidateCount", 0) if previous else 0) + processed,
         "backlogSeconds": requested_end - end_epoch,
         "start": previous["start"] if previous else start_epoch,
@@ -730,7 +753,9 @@ def project_stratz_history(
     provenance = {
         "sourceUrl": "https://stratz.com/api",
         "queryScope": (
-            ("cumulative OpenDota medal-75 candidates; " if history.get("collectionMode") == STRATZ_COLLECTION_MODE else "legacy OpenDota medal-75 hash sample; ") +
+            ("recent OpenDota medal-75 interval; " if history.get("collectionMode") == "recent-interval"
+             else "cumulative OpenDota medal-75 candidates; " if history.get("collectionMode") == STRATZ_COLLECTION_MODE
+             else "legacy OpenDota medal-75 hash sample; ") +
             "STRATZ ranked All Draft;"
             f" rank=80; bracket=8; gameVersionId={history['gameVersionId']}"
         ),
@@ -755,7 +780,10 @@ def project_stratz_history(
             "scope": scope,
             "provenance": provenance,
         })
-    payload[STRATZ_HISTORY_KEY] = history
+    if history.get("collectionMode") == "recent-interval":
+        payload["stratzRecentInterval"] = history
+    else:
+        payload[STRATZ_HISTORY_KEY] = history
     # Keep a resumable aggregate, but never display an obsolete window.
     headline_end = payload.get("scope", {}).get("observationWindowEndExclusive")
     if headline_end and datetime.fromisoformat(headline_end).timestamp() - history["endExclusive"] > 36 * 3600:
@@ -820,9 +848,27 @@ def add_stratz_evidence(
     history = collect_stratz_history(
         read_stratz_history(payload, end_epoch, scope=scope),
         end_epoch=end_epoch - STRATZ_SETTLEMENT_SECONDS,
-        collected_at=collected_at, token=token, logger=logger, scope=scope,
+        collected_at=collected_at, token=token, logger=logger, scope=scope, cache_verified=True,
     )
-    return project_stratz_history(payload, hero_map, history) if history else 0
+    if not history:
+        return 0
+    count = project_stratz_history(payload, hero_map, history)
+    if end_epoch - history["endExclusive"] <= 36 * 3600:
+        payload.pop("stratzRecentInterval", None)
+        return count
+    if history.get("deferred") and not history.get("indexing"):
+        return count
+    # The contiguous backfill may be weeks behind. Show only a separate,
+    # precisely dated settled interval, never add its counts to the backfill.
+    recent = collect_stratz_history(
+        None, end_epoch=end_epoch - STRATZ_SETTLEMENT_SECONDS, recent=True,
+        collected_at=collected_at, token=token, logger=logger, scope=scope, cache_verified=True,
+    )
+    if recent and recent["gameVersionId"] == history["gameVersionId"]:
+        log_event(logger, "stratz_recent_interval", candidateCount=recent["candidateCount"],
+                  matchCount=recent["matchCount"], start=recent["start"], end=recent["endExclusive"])
+        return project_stratz_history(payload, hero_map, recent)
+    return 0
 
 
 def replace_stratz_evidence(
@@ -1121,8 +1167,10 @@ def generate(
                 payload, hero_map, end_epoch=end_epoch,
                 collected_at=generated_at_iso, token=stratz_token, logger=logger, scope=scope,
             )
-        except RuntimeError as exc:
-            if not history and not prior.get(STRATZ_HISTORY_KEY):
+        except (RuntimeError, OSError, sqlite3.Error, ValueError, TypeError) as exc:
+            if prior.get("patch") == scope.patch and not any(
+                row["provider"] == "STRATZ" for row in payload["evidenceObservations"]
+            ):
                 retained = previous_stratz_evidence(repo_root, payload, end_epoch, scope=scope)
                 replace_stratz_evidence(payload, retained)
             log_event(

@@ -13,11 +13,12 @@ import re
 import time
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+from .stratz_budget import reserve
 
 
 ENDPOINT = "https://api.stratz.com/graphql"
 MAX_MATCH_IDS = 20
-MATCH_BATCH_SIZE = 100
+
 IMMORTAL_RANK = 80
 IMMORTAL_BRACKET = 8
 RANK_FIELDS = "actualRank averageRank rank bracket"
@@ -30,6 +31,10 @@ MATCH_FIELDS = f"""
 class NoRedirects(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+class IncompleteMatch(RuntimeError):
+    """Retry the missing record later without blocking an independent interval."""
 
 
 class StratzNetworkDenied(RuntimeError):
@@ -84,6 +89,8 @@ def query_stratz(selection: str, token: str) -> dict:
     )
     opener = build_opener(NoRedirects())
     for attempt in range(3):
+        time.sleep(0.36)
+        reserve()
         try:
             with opener.open(request, timeout=20) as response:
                 payload = json.load(response)
@@ -95,12 +102,16 @@ def query_stratz(selection: str, token: str) -> dict:
                 message += " " + hint
                 if hint == "Cloudflare challenge." or re.search(r"\bip\b", hint):
                     raise StratzNetworkDenied(message) from None
-            if attempt == 2 or (exc.code != 429 and not 500 <= exc.code < 600):
+            if exc.code == 401:
+                raise RuntimeError("STRATZ authentication failed (HTTP 401).") from None
+            if exc.code != 429 and not 500 <= exc.code < 600:
                 raise RuntimeError(message) from None
             delay = retry_after_seconds(exc.headers.get("Retry-After"))
             if exc.code == 429:
                 delay = max(delay, 60)
-            if delay > 60:
+            if delay:
+                reserve(cooldown=delay)
+            if delay > 60 or attempt == 2:
                 raise RuntimeError("STRATZ requested a later retry; checkpoint unchanged.") from None
             time.sleep(max(delay, 2 ** (attempt + 1)))
         except (URLError, TimeoutError, ConnectionError):
@@ -117,6 +128,7 @@ def query_stratz(selection: str, token: str) -> dict:
         errors = str(payload["errors"]).lower()
         reason = "unclassified provider error"
         for pattern, category in (
+            (r"user is not an admin", "permission restriction: administrator required"),
             (r"rate limit|quota|too many requests", "rate limit"),
             (r"complexity|query cost|too many ids", "query limit"),
             (r"cannot query|unknown field|validation|does not exist", "schema mismatch"),
@@ -126,6 +138,8 @@ def query_stratz(selection: str, token: str) -> dict:
             if re.search(pattern, errors):
                 reason = category
                 break
+        if reason == "rate limit":
+            reserve(cooldown=3600)
         raise RuntimeError(f"STRATZ rejected {stage} ({reason}); checkpoint unchanged.")
     data = payload.get("data")
     if not isinstance(data, dict):
@@ -137,40 +151,16 @@ def fetch_matches(ids: list[int], token: str, *, rank_only: bool = False) -> lis
     if not ids or any(type(match_id) is not int or match_id <= 0 for match_id in ids):
         raise ValueError("Provide positive match IDs.")
     unique_ids = list(dict.fromkeys(ids))
-    if rank_only:
-        # Keep the small diagnostic query independent of bulk collection.
-        matches = []
-        for match_id in unique_ids:
-            data = query_stratz(f"match(id: {match_id}) {{ {RANK_FIELDS} }}", token)
-            row = data.get("match")
-            if not isinstance(row, dict):
-                raise RuntimeError("STRATZ returned an invalid rank probe.")
-            matches.append(row)
-        return matches
-
+    fields = RANK_FIELDS if rank_only else MATCH_FIELDS
     matches = []
-    for offset in range(0, len(unique_ids), MATCH_BATCH_SIZE):
-        if offset:
-            time.sleep(1)
-        batch = unique_ids[offset:offset + MATCH_BATCH_SIZE]
-        data = query_stratz(
-            f"matches(ids: {json.dumps(batch)}) {{ {MATCH_FIELDS} }}", token,
-        )
-        rows = data.get("matches")
-        if not isinstance(rows, list):
-            raise RuntimeError("STRATZ returned an invalid match batch.")
-        expected = set(batch)
-        seen: set[int] = set()
-        for row in rows:
-            if not isinstance(row, dict):
-                raise RuntimeError("STRATZ omitted a requested match; checkpoint unchanged.")
-            match_id = row.get("id")
-            if type(match_id) is not int or match_id not in expected or match_id in seen:
-                raise RuntimeError("STRATZ returned duplicate or unrequested match IDs.")
-            seen.add(match_id)
-        if seen != expected:
-            raise RuntimeError("STRATZ omitted requested matches; checkpoint unchanged.")
-        matches.extend(rows)
+    for match_id in unique_ids:
+        data = query_stratz(f"match(id: {match_id}) {{ {fields} }}", token)
+        row = data.get("match")
+        if not isinstance(row, dict):
+            raise IncompleteMatch("STRATZ match is not indexed. Checkpoint unchanged.")
+        if not rank_only and (type(row.get("id")) is not int or row["id"] != match_id):
+            raise RuntimeError("STRATZ returned a mismatched match ID.")
+        matches.append(row)
     return matches
 
 
@@ -253,21 +243,21 @@ def verified_immortal_pairs(matches: Iterable[dict], version: int) -> dict[tuple
     for match in matches:
         patch_id = match.get("gameVersionId")
         if type(patch_id) is not int or patch_id <= 0:
-            raise RuntimeError("STRATZ match version is not indexed; checkpoint unchanged.")
+            raise IncompleteMatch("STRATZ match version is not indexed; checkpoint unchanged.")
         if patch_id != version:
             continue
         rank, bracket = match.get("rank"), match.get("bracket")
         if type(rank) is not int or type(bracket) is not int:
-            raise RuntimeError("STRATZ match rank is not indexed; checkpoint unchanged.")
+            raise IncompleteMatch("STRATZ match rank is not indexed; checkpoint unchanged.")
         if rank != IMMORTAL_RANK or bracket != IMMORTAL_BRACKET:
             continue
         mode, lobby = match.get("gameMode"), match.get("lobbyType")
         if mode is None or lobby is None:
-            raise RuntimeError("STRATZ match population is not indexed; checkpoint unchanged.")
+            raise IncompleteMatch("STRATZ match population is not indexed; checkpoint unchanged.")
         if mode not in (22, "ALL_PICK_RANKED") or lobby not in (7, "RANKED"):
             continue
         if not aggregate_immortal_pairs([match]):
-            raise RuntimeError("STRATZ match result or teams are incomplete; checkpoint unchanged.")
+            raise IncompleteMatch("STRATZ match result or teams are incomplete; checkpoint unchanged.")
         eligible.append(match)
     return aggregate_immortal_pairs(eligible)
 

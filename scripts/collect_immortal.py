@@ -17,6 +17,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, default=Path("public/data/current-matchups.json"))
     parser.add_argument("--output", type=Path, default=Path("artifacts/immortal/current-matchups.json"))
+    parser.add_argument("--intervals", type=int, choices=range(1, 5), default=4)
     args = parser.parse_args()
     root = Path.cwd()
     source = args.input if args.input.is_absolute() else root / args.input
@@ -32,7 +33,7 @@ def main() -> None:
     token = os.environ.get("STRATZ_API_TOKEN", "").strip()
     if not token:
         raise RuntimeError("STRATZ_API_TOKEN is missing.")
-    for _ in range(4):
+    for _ in range(args.intervals):
         count = add_stratz_evidence(
             payload, hero_map, end_epoch=end,
             collected_at=datetime.now(timezone.utc).isoformat(), token=token, logger=logger, scope=scope,
@@ -51,7 +52,7 @@ def main() -> None:
                 checkpoint.write("\n")
                 checkpoint_path = checkpoint.name
             os.replace(checkpoint_path, target)
-        if history.get("backlogSeconds", 0) == 0:
+        if history.get("deferred") or history.get("backlogSeconds", 0) == 0:
             break
     if not payload.get("stratzImmortalHistory", {}).get("matchCount"):
         raise RuntimeError("No verified Immortal matches were collected.")

@@ -92,3 +92,17 @@ You can also test a cache-busting URL such as:
 `https://chychyndr.github.io/DotaGraph/?refresh=1`
 
 If the cache-busting URL works while the bare URL does not, the deployed application itself is healthy and the remaining issue is cached HTML.
+
+## Local Immortal collection
+
+With STRATZ_API_TOKEN already configured in the PowerShell environment, run
+the following from the repository root. No paid OpenDota key is required.
+
+```powershell
+uv run --locked --project pipeline python scripts/collect_immortal.py --intervals 1
+uv run --locked --project pipeline python scripts/collect_immortal.py --intervals 1 --input artifacts/immortal/current-matchups.json
+```
+
+The second command resumes the first. Start again from main when the patch
+changes. Avoid running simultaneous collectors on the same token. The local
+request ledger under artifacts/stratz is separate from the hosted cache.

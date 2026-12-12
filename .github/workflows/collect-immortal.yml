@@ -22,14 +22,20 @@ jobs:
         with:
           python-version: "3.13"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - name: Collect verified Immortal intervals through official bulk API
+      - name: Reuse STRATZ request budget and verified pair counts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: artifacts/stratz
+          key: stratz-ledger-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: stratz-ledger-v1-
+      - name: Collect verified Immortal intervals through individual match lookups
         env:
           STRATZ_API_TOKEN: ${{ secrets.STRATZ_API_TOKEN }}
           OPENDOTA_API_KEY: ${{ secrets.OPENDOTA_API_KEY }}
         run: |
           set -o pipefail
           mkdir -p artifacts/immortal
-          uv run --locked --project pipeline python scripts/collect_immortal.py \
+          uv run --locked --project pipeline python scripts/collect_immortal.py --intervals 1 \
             2>&1 | tee artifacts/immortal/collection.log
       - name: Upload aggregate evidence and collection log
         if: always()

@@ -251,19 +251,29 @@ The refresh workflow reports the published Immortal observation count.
 
 The scheduled refresh accumulates verified STRATZ Immortal matches from the
 current patch boundary. It discovers OpenDota medal-75 candidates in
-`(start_time, match_id)` order and uses the official STRATZ `matches(ids: ...)`
-bulk query, with at most 100 matches per request and a one-second pause between
-batches. STRATZ must confirm rank 80, bracket 8, the exact game version,
+`(start_time, match_id)` order and uses the public STRATZ `match(id: ...)` operation for each ID.
+The [published default limits](https://github.com/STRATZ/knowledge-base/issues/15)
+may vary by account. The local ledger limits attempts to 3 per second, 180 per
+minute, 1,800 per hour and 9,000 per day. HTTP retry hints take precedence.
+The Actions cache is best-effort and cannot account for calls from other machines.
+Only derived pair counts and hashed keys are cached for seven days.
+STRATZ must confirm rank 80, bracket 8, the exact game version,
 ranked All Draft, a completed result, and ten unique heroes in two teams of five.
 The latest two hours remain outside collection to allow provider indexing.
 
-A refresh handles at most 20,000 candidates. One extra discovery row determines
+Each refresh processes up to 600 historical candidates. If the contiguous
+history ends more than 36 hours behind the headline, a separate query takes
+up to 240 candidates from the first complete seconds of the latest three
+settled hours. Only this dated sample can supply fresh detail observations
+during backfill. Its counts never advance or add to the historical checkpoint.
+The two samples must never be summed. Both require the exact patch and rank.
+ One extra discovery row determines
 the first unprocessed whole second. All candidates in that second remain for
 the next refresh, so hitting the budget cannot skip the rest of an interval.
-The collector checks progress after groups of about 1,000 candidates, keeping
+The collector checks progress after each second of match starts, keeping
 each second intact. An outage in a later group preserves the complete prefix.
 After 15 minutes it stops starting new groups and resumes on the next run.
-The initial collection command can complete up to four such intervals. Use a STRATZ-authorized network; a provider HTTP 403 requires authorized access. It
+The local collection command can complete up to four historical intervals. Use a STRATZ-authorized network; a provider HTTP 403 requires authorized access. It
 publishes aggregate counts only; raw match IDs and player records stay private.
 The aggregate history records accepted match count, candidate count, processed
 boundary, and backlog in seconds. It never adds Immortal counts to Ancient+.

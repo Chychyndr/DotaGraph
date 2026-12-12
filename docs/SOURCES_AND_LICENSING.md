@@ -181,12 +181,11 @@ DotaGraph decision:
 Review date: 2026-09-18.
 
 The scheduled refresh uses the `STRATZ_API_TOKEN` repository secret to classify
-up to 20,000 public match IDs from each chronological observation interval through OpenDota Explorer. The
+up to 600 public match IDs from each chronological observation interval through OpenDota Explorer. The
 discovery filter selects average medal 75, the tier where OpenDota folds
 Immortal matches. STRATZ independently verifies the match rank and game version
-before DotaGraph publishes pair-level aggregates. The official `matches(ids: ...)`
-query batches up to 100 IDs per request with a one-second pause between batches.
-The collector fails incomplete batches without advancing the interval checkpoint.
+before DotaGraph publishes pair-level aggregates. Each `match(id: ...)`
+lookup verifies one candidate. A missing result stops that second for retry.
 Match IDs and player data
 stay out of the published dataset. The manual verification workflow exercises the
 same enrichment step with live sources on the committed headline snapshot and
