@@ -13,6 +13,7 @@ from urllib.error import HTTPError
 
 from dotagraph_pipeline.generate_current_bundle import (
     _ensure_layout_neighbors,
+    _fetch_range,
     _normalize_immortal_pairs,
     _normalize_pairs,
     _normalize_rank_pairs,
@@ -99,6 +100,40 @@ class CurrentBundleTests(unittest.TestCase):
         ):
             self.assertEqual(_request_json(url, logger=logging.getLogger("test"), attempts=2), {"ok": True})
         sleep.assert_called_once_with(60.0)
+
+    def test_explorer_database_busy_retries_with_cooldown(self) -> None:
+        url = "https://api.opendota.com/api/explorer"
+        error = HTTPError(url, 400, "Bad Request", {},
+                          BytesIO(b'{"err":"error: sorry, too many clients already","rows":[]}'))
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status = 200
+        response.read.return_value = b'{"rows":[]}'
+        with (
+            patch("dotagraph_pipeline.generate_current_bundle.urlopen", side_effect=[error, response]),
+            patch("dotagraph_pipeline.generate_current_bundle.time.sleep") as sleep,
+        ):
+            self.assertEqual(_request_json(url, logger=logging.getLogger("test"), attempts=2), {"rows": []})
+        sleep.assert_called_once_with(60.0)
+
+    def test_explorer_bad_query_is_not_retried(self) -> None:
+        url = "https://api.opendota.com/api/explorer"
+        error = HTTPError(url, 400, "Bad Request", {}, BytesIO(b'{"err":"invalid SQL"}'))
+        with (
+            patch("dotagraph_pipeline.generate_current_bundle.urlopen", side_effect=error) as request,
+            patch("dotagraph_pipeline.generate_current_bundle.time.sleep") as sleep,
+            self.assertRaisesRegex(RuntimeError, "invalid SQL"),
+        ):
+            _request_json(url, logger=logging.getLogger("test"), attempts=2)
+        request.assert_called_once()
+        sleep.assert_not_called()
+
+    def test_timeout_splits_two_hour_window(self) -> None:
+        with patch("dotagraph_pipeline.generate_current_bundle._request_json",
+                   side_effect=[RuntimeError("Query read timeout"), {"rows": [{"part": 1}]}, {"rows": [{"part": 2}]}]) as request:
+            self.assertEqual(_fetch_range(0, 7200, logger=configure_logging()),
+                             [{"part": 1}, {"part": 2}])
+        self.assertEqual(request.call_count, 3)
 
     def test_unknown_hero_fails_before_aggregation(self) -> None:
         repo_root = Path(__file__).resolve().parents[2]
