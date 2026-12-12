@@ -31,7 +31,7 @@ The catalog, numeric mapping and snapshot travel together. The updater preserves
 
 A provider cooldown beyond the retry budget defers the refresh. Explorer queries cover disjoint daily ranges with ten seconds between days. Timeouts split ranges and rate limits or database saturation trigger at least a minute of cooldown. Requerying the primary window includes provider corrections. STRATZ checks version compatibility before candidate discovery. Its last completed aggregate remains resumable. Evidence over 36 hours behind the headline window stays hidden.
 
-Dependabot opens monthly maintenance PRs for npm, uv and GitHub Actions. Review the pinned action revisions and security reports before merging. Dependency PRs never qualify for the data updater's automatic merge.
+Dependabot opens monthly maintenance PRs for compatible npm and uv versions and for GitHub Actions. Evaluate major library migrations separately. Review the pinned action revisions and security reports before merging. Dependency PRs never qualify for the data updater's automatic merge.
 
 ## Deployment sequence
 
