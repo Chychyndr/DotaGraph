@@ -60,7 +60,7 @@ Implemented in #28 / PR #29:
 
 - add STRATZ compatible detail observations;
 - add manually/provider-compatibly sourced DOTABUFF and Dota2ProTracker evidence where useful;
-- automate current-patch detection/update workflow when a reliable primary signal is chosen.
+- detect numbered and lettered releases from Valve patch-list metadata and OpenDota dotaconstants during refresh; use a conservative observation boundary when exact rollout time is unavailable.
 
 ## Reviewed explanations
 
