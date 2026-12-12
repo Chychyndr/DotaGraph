@@ -261,13 +261,19 @@ STRATZ must confirm rank 80, bracket 8, the exact game version,
 ranked All Draft, a completed result, and ten unique heroes in two teams of five.
 The latest two hours remain outside collection to allow provider indexing.
 
-A refresh handles at most 600 candidates. One extra discovery row determines
+Each refresh processes up to 600 historical candidates. If the contiguous
+history ends more than 36 hours behind the headline, a separate query takes
+up to 240 candidates from the first complete seconds of the latest three
+settled hours. Only this dated sample can supply fresh detail observations
+during backfill. Its counts never advance or add to the historical checkpoint.
+The two samples must never be summed. Both require the exact patch and rank.
+ One extra discovery row determines
 the first unprocessed whole second. All candidates in that second remain for
 the next refresh, so hitting the budget cannot skip the rest of an interval.
 The collector checks progress after each second of match starts, keeping
 each second intact. An outage in a later group preserves the complete prefix.
 After 15 minutes it stops starting new groups and resumes on the next run.
-The initial collection command can complete up to four such intervals. Use a STRATZ-authorized network; a provider HTTP 403 requires authorized access. It
+The local collection command can complete up to four historical intervals. Use a STRATZ-authorized network; a provider HTTP 403 requires authorized access. It
 publishes aggregate counts only; raw match IDs and player records stay private.
 The aggregate history records accepted match count, candidate count, processed
 boundary, and backlog in seconds. It never adds Immortal counts to Ancient+.

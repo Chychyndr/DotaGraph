@@ -632,6 +632,26 @@ class ImmortalIntervalTests(unittest.TestCase):
             )
             return result, discovery.call_args.args[0], fetch
 
+    def test_recent_window_does_not_replace_backfill(self):
+        end = self.start + 4 * 86400
+        full = {"patch": FIXTURE_SCOPE.patch, "gameVersionId": 190,
+                "start": self.start, "endExclusive": self.start + 60,
+                "collectedAt": FIXTURE_SCOPE.start_iso, "matchCount": 1,
+                "pairs": [[1, 2, 1, 1]]}
+        recent = dict(full, start=end - 12000, endExclusive=end - 7200,
+                      collectionMode="recent-interval", candidateCount=1)
+        data = {"relationships": [{"sourceSlug": "axe", "targetSlug": "viper"}],
+                "coverage": {}, "scope": {"observationWindowEndExclusive":
+                datetime.fromtimestamp(end, timezone.utc).isoformat()}}
+        with patch(f"{self.module}.collect_stratz_history", side_effect=[full, recent]):
+            add_stratz_evidence(data, {1: "axe", 2: "viper"}, end_epoch=end,
+                                collected_at=FIXTURE_SCOPE.start_iso, token="test-token",
+                                logger=configure_logging(), scope=FIXTURE_SCOPE)
+        self.assertEqual(data["stratzImmortalHistory"], full)
+        self.assertEqual(data["stratzRecentInterval"], recent)
+        self.assertEqual(len(data["evidenceObservations"]), 1)
+        self.assertEqual(data["evidenceObservations"][0]["sampleSize"], 1)
+
     def test_missing_version_avoids_expensive_discovery(self):
         with (patch(f"{self.module}.game_version_id", side_effect=RuntimeError("provider behind")),
               patch(f"{self.module}._request_json") as discovery,
@@ -682,6 +702,22 @@ class ImmortalIntervalTests(unittest.TestCase):
         self.assertEqual(read_stratz_history(payload, self.end, scope=FIXTURE_SCOPE), result)
         result["pairs"].pop()
         self.assertIsNone(read_stratz_history(payload, self.end, scope=FIXTURE_SCOPE))
+
+    def test_unindexed_match_preserves_history_for_independent_recent_collection(self):
+        from dotagraph_pipeline.stratz_preview import IncompleteMatch
+        previous = {"collectionMode": "complete-intervals-bulk", "start": self.start,
+                    "endExclusive": self.start + 1, "gameVersionId": 190,
+                    "matchCount": 1, "candidateCount": 1, "pairs": []}
+        with (patch(f"{self.module}._request_json", return_value={"rows": [
+                {"match_id": 1, "start_time": self.start+1}]}),
+              patch(f"{self.module}.game_version_id", return_value=190),
+              patch(f"{self.module}.fetch_matches", side_effect=IncompleteMatch("pending"))):
+            result = collect_stratz_history(previous, end_epoch=self.end,
+                    collected_at=FIXTURE_SCOPE.start_iso, token="test-token",
+                    logger=configure_logging(), scope=FIXTURE_SCOPE)
+        self.assertTrue(result["indexing"])
+        self.assertEqual(result["endExclusive"], previous["endExclusive"])
+        self.assertEqual(result["matchCount"], 1)
 
     def test_incomplete_interval_cannot_advance_checkpoint(self):
         previous = {"collectionMode": "complete-intervals-bulk", "start": self.start,

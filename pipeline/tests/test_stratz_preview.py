@@ -6,6 +6,12 @@ from pathlib import Path
 from dotagraph_pipeline import stratz_budget
 
 
+from unittest.mock import patch
+from urllib.error import HTTPError
+
+from dotagraph_pipeline.stratz_preview import PairCount, StratzNetworkDenied, aggregate_immortal_pairs, fetch_matches, verified_immortal_pairs, game_version_id
+
+
 def setUpModule():
     temp = tempfile.TemporaryDirectory()
     unittest.addModuleCleanup(temp.cleanup)
@@ -15,11 +21,6 @@ def setUpModule():
     mock = patch("dotagraph_pipeline.stratz_preview.reserve")
     mock.start()
     unittest.addModuleCleanup(mock.stop)
-
-from unittest.mock import patch
-from urllib.error import HTTPError
-
-from dotagraph_pipeline.stratz_preview import PairCount, StratzNetworkDenied, aggregate_immortal_pairs, fetch_matches, verified_immortal_pairs, game_version_id
 
 
 def match(match_id=1, patch=190, *, bracket=8, rank=80, radiant_won=True):
@@ -96,6 +97,23 @@ class StratzPreviewTests(unittest.TestCase):
 
 
 class StratzIndividualTests(unittest.TestCase):
+    def test_interruption_reuses_completed_classification_only(self):
+        calls = []
+
+        def lookup(ids):
+            calls.extend(ids)
+            if calls == [1, 2]:
+                raise RuntimeError("Not indexed")
+            return verified_immortal_pairs([match(ids[0])], 190)
+
+        with self.assertRaises(RuntimeError):
+            stratz_budget.verified_counts([1, 2], 190, lookup)
+        pairs = stratz_budget.verified_counts([1, 2], 190, lookup)
+        self.assertEqual(calls, [1, 2, 2])
+        self.assertEqual(sum(pair[0] for pair in pairs.values()), 50)
+        stratz_budget.verified_counts([1], 191, lookup)
+        self.assertEqual(calls[-1], 1)
+
     def test_reservations_survive_reopening_and_expire(self):
         with patch.object(stratz_budget.time, "time", return_value=100) as clock:
             for _ in range(3):

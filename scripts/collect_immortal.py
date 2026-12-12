@@ -52,7 +52,7 @@ def main() -> None:
                 checkpoint.write("\n")
                 checkpoint_path = checkpoint.name
             os.replace(checkpoint_path, target)
-        if history.get("backlogSeconds", 0) == 0:
+        if history.get("deferred") or history.get("backlogSeconds", 0) == 0:
             break
     if not payload.get("stratzImmortalHistory", {}).get("matchCount"):
         raise RuntimeError("No verified Immortal matches were collected.")

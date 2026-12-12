@@ -33,6 +33,10 @@ class NoRedirects(HTTPRedirectHandler):
         return None
 
 
+class IncompleteMatch(RuntimeError):
+    """Retry the missing record later without blocking an independent interval."""
+
+
 class StratzNetworkDenied(RuntimeError):
     """STRATZ refused the request based on its originating network."""
 
@@ -153,7 +157,7 @@ def fetch_matches(ids: list[int], token: str, *, rank_only: bool = False) -> lis
         data = query_stratz(f"match(id: {match_id}) {{ {fields} }}", token)
         row = data.get("match")
         if not isinstance(row, dict):
-            raise RuntimeError("STRATZ match is not indexed. Checkpoint unchanged.")
+            raise IncompleteMatch("STRATZ match is not indexed. Checkpoint unchanged.")
         if not rank_only and (type(row.get("id")) is not int or row["id"] != match_id):
             raise RuntimeError("STRATZ returned a mismatched match ID.")
         matches.append(row)
@@ -239,21 +243,21 @@ def verified_immortal_pairs(matches: Iterable[dict], version: int) -> dict[tuple
     for match in matches:
         patch_id = match.get("gameVersionId")
         if type(patch_id) is not int or patch_id <= 0:
-            raise RuntimeError("STRATZ match version is not indexed; checkpoint unchanged.")
+            raise IncompleteMatch("STRATZ match version is not indexed; checkpoint unchanged.")
         if patch_id != version:
             continue
         rank, bracket = match.get("rank"), match.get("bracket")
         if type(rank) is not int or type(bracket) is not int:
-            raise RuntimeError("STRATZ match rank is not indexed; checkpoint unchanged.")
+            raise IncompleteMatch("STRATZ match rank is not indexed; checkpoint unchanged.")
         if rank != IMMORTAL_RANK or bracket != IMMORTAL_BRACKET:
             continue
         mode, lobby = match.get("gameMode"), match.get("lobbyType")
         if mode is None or lobby is None:
-            raise RuntimeError("STRATZ match population is not indexed; checkpoint unchanged.")
+            raise IncompleteMatch("STRATZ match population is not indexed; checkpoint unchanged.")
         if mode not in (22, "ALL_PICK_RANKED") or lobby not in (7, "RANKED"):
             continue
         if not aggregate_immortal_pairs([match]):
-            raise RuntimeError("STRATZ match result or teams are incomplete; checkpoint unchanged.")
+            raise IncompleteMatch("STRATZ match result or teams are incomplete; checkpoint unchanged.")
         eligible.append(match)
     return aggregate_immortal_pairs(eligible)
 
