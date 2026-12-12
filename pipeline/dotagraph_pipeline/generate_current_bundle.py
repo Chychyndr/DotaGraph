@@ -30,7 +30,7 @@ from .stratz_preview import verified_immortal_pairs, fetch_matches, game_version
 
 OPENDOTA_BASE_URL = "https://api.opendota.com/api"
 USER_AGENT = "DotaGraph/0.1 (+https://github.com/Chychyndr/DotaGraph)"
-MIN_QUERY_SECONDS = 6 * 60 * 60
+MIN_QUERY_SECONDS = 60 * 60
 QUERY_CHUNK_SECONDS = 24 * 60 * 60
 MAX_RETRY_DELAY_SECONDS = 120
 MAX_LAYOUT_NEAREST_DISTANCE = 96.0
@@ -97,8 +97,10 @@ def _request_json(
         except HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace")
             suggested_retry_seconds = _retry_after_seconds(body, exc.headers)
-            if exc.code == 429:
-                # A minute-level limit must not be retried every few seconds.
+            explorer_busy = (exc.code == 400 and url.startswith(OPENDOTA_BASE_URL + "/explorer")
+                             and "too many clients already" in body.lower())
+            if exc.code == 429 or explorer_busy:
+                # A minute-level limit or exhausted database pool needs a cooldown.
                 suggested_retry_seconds = max(60.0, suggested_retry_seconds or 0.0)
             last_error = RuntimeError(
                 f"OpenDota HTTP {exc.code}: {body[:2000]}"
@@ -113,7 +115,9 @@ def _request_json(
                 retryAfterSeconds=suggested_retry_seconds,
                 elapsedSeconds=round(time.monotonic() - started, 3),
             )
-            if exc.code != 429 and not 500 <= exc.code < 600:
+            if (exc.code == 429 or explorer_busy) and suggested_retry_seconds > MAX_RETRY_DELAY_SECONDS:
+                raise RuntimeError("Provider requested a later retry; refresh left unchanged") from exc
+            if exc.code != 429 and not explorer_busy and not 500 <= exc.code < 600:
                 raise last_error from exc
         except (URLError, TimeoutError, ConnectionError) as exc:
             last_error = exc
