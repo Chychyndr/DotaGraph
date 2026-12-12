@@ -3,7 +3,7 @@
   "source": "odota/dotaconstants build/heroes.json",
   "sourceUrl": "https://github.com/odota/dotaconstants/blob/master/build/heroes.json",
   "license": "MIT",
-  "capturedAt": "2026-09-19",
+  "capturedAt": "2026-12-12",
   "heroes": {
     "1": "antimage",
     "2": "axe",
@@ -131,6 +131,7 @@
     "137": "primal_beast",
     "138": "muerta",
     "145": "kez",
-    "155": "largo"
+    "155": "largo",
+    "150": "bex"
   }
 }
