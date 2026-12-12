@@ -1,3 +1,4 @@
+import { DEFAULT_EVIDENCE_MINIMUM_SAMPLE } from "../domain/sourceEvidence";
 import { isRankWinRates } from "./rankWinRates";
 import type {
   MatchupEvidenceObservation,
@@ -93,12 +94,11 @@ export function buildDatasetFromProductionSnapshot(
   if (scopeValue.rankScope !== "ancient_plus") {
     issues.push("Production snapshot rankScope is unsupported.");
   }
-  if (typeof scopeValue.rankLabel !== "string" || !scopeValue.rankLabel.trim()) {
+  if (scopeValue.rankLabel !== "Ancient+") {
     issues.push("Production snapshot rankLabel is missing.");
   }
   if (
-    !Number.isInteger(scopeValue.minimumSample) ||
-    (scopeValue.minimumSample as number) < 0
+    scopeValue.minimumSample !== DEFAULT_EVIDENCE_MINIMUM_SAMPLE
   ) {
     issues.push("Production snapshot minimumSample is invalid.");
   }
@@ -344,7 +344,7 @@ export function buildDatasetFromProductionSnapshot(
     const targetHeroId =
       typeof targetSlug === "string" ? heroIdBySlug.get(targetSlug) : undefined;
 
-    if (!sourceHeroId || !targetHeroId) {
+    if (!sourceHeroId || !targetHeroId || sourceHeroId === targetHeroId) {
       issues.push(`Production relationship at index ${index} references an unknown hero.`);
       continue;
     }

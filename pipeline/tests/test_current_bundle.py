@@ -661,6 +661,26 @@ class ImmortalIntervalTests(unittest.TestCase):
         self.assertEqual(history["matchCount"], 1)
         self.assertIn(str(self.start), query)
 
+    def test_later_outage_preserves_only_complete_groups(self):
+        rows = [{"match_id": i, "start_time": self.start if i <= 1000 else self.start + 1}
+                for i in range(1, 1002)]
+        with (patch(f"{self.module}._request_json", return_value={"rows": rows}),
+              patch(f"{self.module}.game_version_id", return_value=190),
+              patch(f"{self.module}.time.sleep"),
+              patch(f"{self.module}.fetch_matches", side_effect=[
+                  [dict(self.match, id=i) for i in range(1, 1001)], RuntimeError("temporary outage")
+              ])):
+            result = collect_stratz_history(
+                None, end_epoch=self.end, collected_at=FIXTURE_SCOPE.start_iso,
+                token="test-token", scope=FIXTURE_SCOPE, logger=configure_logging())
+        self.assertEqual(result["endExclusive"], self.start + 1)
+        self.assertEqual(result["candidateCount"], 1000)
+        self.assertEqual(result["matchCount"], 1000)
+        payload = {"stratzImmortalHistory": result}
+        self.assertEqual(read_stratz_history(payload, self.end, scope=FIXTURE_SCOPE), result)
+        result["pairs"].pop()
+        self.assertIsNone(read_stratz_history(payload, self.end, scope=FIXTURE_SCOPE))
+
     def test_incomplete_interval_cannot_advance_checkpoint(self):
         previous = {"collectionMode": "complete-intervals-bulk", "start": self.start,
                     "endExclusive": self.start + 1, "gameVersionId": 190, "matchCount": 1,

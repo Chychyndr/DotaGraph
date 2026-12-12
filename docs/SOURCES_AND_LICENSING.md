@@ -188,7 +188,7 @@ before DotaGraph publishes pair-level aggregates. The official `matches(ids: ...
 query batches up to 100 IDs per request with a one-second pause between batches.
 The collector fails incomplete batches without advancing the interval checkpoint.
 Match IDs and player data
-stay out of the published dataset. The PR verification workflow exercises the
+stay out of the published dataset. The manual verification workflow exercises the
 same enrichment step with live sources on the committed headline snapshot and
 checks a rendered matchup card.
 
