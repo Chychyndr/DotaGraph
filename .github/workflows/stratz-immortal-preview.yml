@@ -1,6 +1,8 @@
 name: STRATZ Immortal preview
 
 on:
+  push:
+    branches: [fix/maintenance-guards]
   workflow_dispatch:
     inputs:
       match_ids:
@@ -33,43 +35,42 @@ jobs:
         with:
           python-version: "3.13"
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
-      - name: Enrich the production bundle with live STRATZ evidence
+      - name: Check provider compatibility without publishing
+        if: github.event_name == 'push'
         env:
-          OPENDOTA_API_KEY: ${{ secrets.OPENDOTA_API_KEY }}
           STRATZ_API_TOKEN: ${{ secrets.STRATZ_API_TOKEN }}
+          OPENDOTA_API_KEY: ${{ secrets.OPENDOTA_API_KEY }}
         run: |
           uv run --locked --project pipeline python - <<'PY'
           from datetime import datetime, timezone
-          import json
-          import os
-          from pathlib import Path
+          import os, time
           from dotagraph_pipeline.generate_current_bundle import (
-              _load_catalog, _load_opendota_hero_map, add_stratz_evidence,
+              _request_json, _api_url, VALVE_PATCH_LIST_URL, PATCH_REGISTRY_URL,
+              resolve_release_scope, scope_from_snapshot, read_previous_bundle, Path,
           )
-          from dotagraph_pipeline.config import scope_from_snapshot
+          from dotagraph_pipeline.stratz_preview import game_version_id, fetch_matches, verified_immortal_pairs
           from dotagraph_pipeline.logging_utils import configure_logging
-
-          path = Path("public/data/current-matchups.json")
-          data = json.loads(path.read_text())
-          end = datetime.fromisoformat(data["scope"]["observationWindowEndExclusive"])
-          hero_map = _load_opendota_hero_map(Path.cwd(), _load_catalog(Path.cwd()))
-          count = add_stratz_evidence(
-              data, hero_map, end_epoch=int(end.timestamp()),
-              collected_at=datetime.now(timezone.utc).isoformat(),
-              token=os.environ["STRATZ_API_TOKEN"].strip(),
-              logger=configure_logging(), scope=scope_from_snapshot(data),
-          )
-          print(f"STRATZ observations in generated bundle: {count}")
-          history = data.get("stratzImmortalHistory") or {}
-          print(f"Accumulated STRATZ Immortal matches: {history.get('matchCount', 0)}")
-          if count == 0:
-              raise SystemExit("No live STRATZ evidence reached the generated bundle.")
-          path.write_text(json.dumps(data), encoding="utf-8")
+          logger = configure_logging()
+          token = os.environ["STRATZ_API_TOKEN"]
+          scope = resolve_release_scope(
+              _request_json(PATCH_REGISTRY_URL, logger=logger),
+              _request_json(VALVE_PATCH_LIST_URL, logger=logger),
+              previous=scope_from_snapshot(read_previous_bundle(Path.cwd())), now=datetime.now(timezone.utc))
+          version = game_version_id(scope.patch, token)
+          print("Exact STRATZ version", scope.patch, version, flush=True)
+          sql = f"""SELECT match_id FROM public_matches
+          WHERE avg_rank_tier = 75 AND start_time >= {scope.start_epoch}
+          AND start_time < {scope.start_epoch + 86400} AND game_mode = 22 AND lobby_type = 7
+          AND array_length(radiant_team, 1) = 5 AND array_length(dire_team, 1) = 5
+          ORDER BY start_time, match_id LIMIT 100"""
+          ids = [row["match_id"] for row in _request_json(_api_url("/explorer", {"sql":sql}), logger=logger)["rows"]]
+          if len(ids) != 100:
+              raise RuntimeError("Insufficient candidate rows")
+          for size in (1, 10, 25, 50, 100):
+              time.sleep(2)
+              print("Requested match count", size, flush=True)
+              rows = fetch_matches(ids[:size], token)
+              print("Complete responses", len(rows), flush=True)
+              counts = verified_immortal_pairs(rows, version)
+              print("Eligible matches", sum(pair.matches for pair in counts.values()) // 25, flush=True)
           PY
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version: "22"
-      - run: npm ci
-      - run: npx playwright install chromium
-      - name: Verify the real evidence in a matchup card
-        run: npm run test:e2e -- tests/e2e/data.spec.ts
