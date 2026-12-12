@@ -2,6 +2,8 @@ name: Collect verified Immortal evidence
 
 on:
   workflow_dispatch:
+  push:
+    branches: [fix/individual-immortal]
 
 permissions:
   contents: read
@@ -11,7 +13,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  dispatch:
+    if: github.event_name == 'push'
+    permissions:
+      actions: write
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch bounded verification on this revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run collect-immortal.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
   collect:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04
     timeout-minutes: 35
     steps:
@@ -22,14 +36,20 @@ jobs:
         with:
           python-version: "3.13"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - name: Collect verified Immortal intervals through official bulk API
+      - name: Reuse STRATZ request budget and verified pair counts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: artifacts/stratz
+          key: stratz-ledger-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: stratz-ledger-v1-
+      - name: Collect verified Immortal intervals through individual match lookups
         env:
           STRATZ_API_TOKEN: ${{ secrets.STRATZ_API_TOKEN }}
           OPENDOTA_API_KEY: ${{ secrets.OPENDOTA_API_KEY }}
         run: |
           set -o pipefail
           mkdir -p artifacts/immortal
-          uv run --locked --project pipeline python scripts/collect_immortal.py \
+          uv run --locked --project pipeline python scripts/collect_immortal.py --intervals 1 \
             2>&1 | tee artifacts/immortal/collection.log
       - name: Upload aggregate evidence and collection log
         if: always()

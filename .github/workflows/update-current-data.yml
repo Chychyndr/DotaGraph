@@ -61,6 +61,12 @@ jobs:
       - name: Synchronize approved hero roster
         run: uv run --locked --project pipeline python -m dotagraph_pipeline.sync_hero_roster
 
+      - name: Reuse STRATZ request budget and verified pair counts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: artifacts/stratz
+          key: stratz-ledger-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: stratz-ledger-v1-
       - name: Generate current matchup bundle
         shell: bash
         env:

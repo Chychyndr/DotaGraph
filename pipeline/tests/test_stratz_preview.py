@@ -1,6 +1,21 @@
 from io import BytesIO
 import json
 import unittest
+import tempfile
+from pathlib import Path
+from dotagraph_pipeline import stratz_budget
+
+
+def setUpModule():
+    temp = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(temp.cleanup)
+    ledger = patch.object(stratz_budget, "LEDGER", Path(temp.name) / "quota.db")
+    ledger.start()
+    unittest.addModuleCleanup(ledger.stop)
+    mock = patch("dotagraph_pipeline.stratz_preview.reserve")
+    mock.start()
+    unittest.addModuleCleanup(mock.stop)
+
 from unittest.mock import patch
 from urllib.error import HTTPError
 
@@ -80,25 +95,41 @@ class StratzPreviewTests(unittest.TestCase):
             fetch_matches([9085800147], "test-token", rank_only=True)
 
 
-class StratzBulkTests(unittest.TestCase):
-    @patch("dotagraph_pipeline.stratz_preview.time.sleep")
-    @patch("dotagraph_pipeline.stratz_preview.query_stratz")
-    def test_batches_and_deduplicates_requests_without_dropping_matches(self, query, sleep):
-        ids = list(range(1, 206))
-        query.side_effect = [{"matches": [{"id": i} for i in ids[start:start + 100]]} for start in (0, 100, 200)]
-        result = fetch_matches(ids + [1], "test-token")
-        self.assertEqual([row["id"] for row in result], ids)
-        self.assertEqual(query.call_count, 3)
-        self.assertEqual(sleep.call_count, 2)
-        self.assertIn("matches(ids:", query.call_args_list[0].args[0])
+class StratzIndividualTests(unittest.TestCase):
+    def test_reservations_survive_reopening_and_expire(self):
+        with patch.object(stratz_budget.time, "time", return_value=100) as clock:
+            for _ in range(3):
+                stratz_budget.reserve()
+            with self.assertRaisesRegex(RuntimeError, "budget"):
+                stratz_budget.reserve()
+            stratz_budget.reserve(cooldown=90)
+            clock.return_value = 120
+            with self.assertRaisesRegex(RuntimeError, "cooldown"):
+                stratz_budget.reserve()
+            clock.return_value = 191
+            stratz_budget.reserve()
 
     @patch("dotagraph_pipeline.stratz_preview.query_stratz")
-    def test_rejects_missing_duplicate_and_unrequested_records(self, query):
-        for rows in ([{"id": 1}], [{"id": 1}, {"id": 1}], [{"id": 1}, {"id": 3}], [{"id": 1}, None]):
-            with self.subTest(rows=rows):
-                query.return_value = {"matches": rows}
-                with self.assertRaises(RuntimeError):
-                    fetch_matches([1, 2], "test-token")
+    def test_only_individual_requests_and_deduplication(self, query):
+        query.side_effect = [{"match": match(i)} for i in (1, 2)]
+        result = fetch_matches([1, 2, 1], "test-token")
+        self.assertEqual([row["id"] for row in result], [1, 2])
+        self.assertEqual(query.call_count, 2)
+        for i, call in enumerate(query.call_args_list, 1):
+            self.assertTrue(call.args[0].startswith(f"match(id: {i})"))
+
+    @patch("dotagraph_pipeline.stratz_preview.query_stratz")
+    def test_missing_and_mismatched_results(self, query):
+        for row in (None, {}, {"id": 2}, {"id": True}):
+            query.return_value = {"match": row}
+            with self.assertRaises(RuntimeError):
+                fetch_matches([1], "test-token")
+
+    @patch("dotagraph_pipeline.stratz_preview.build_opener")
+    def test_admin_permission(self, opener):
+        opener.return_value.open.return_value = BytesIO(b'{"errors":[{"message":"User is not an admin."}]}')
+        with self.assertRaisesRegex(RuntimeError, "permission restriction"):
+            fetch_matches([1], "test-token")
 
     @patch("dotagraph_pipeline.stratz_preview.time.sleep")
     @patch("dotagraph_pipeline.stratz_preview.build_opener")
@@ -110,7 +141,7 @@ class StratzBulkTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "later retry"):
             fetch_matches([1], "test-token")
         self.assertEqual(opener.return_value.open.call_count, 1)
-        sleep.assert_not_called()
+        sleep.assert_called_once_with(0.36)
 
     def test_incomplete_classification_blocks_checkpoint_but_known_exclusions_do_not(self):
         self.assertEqual(verified_immortal_pairs([match(rank=75), match(patch=191)], 190), {})

@@ -512,8 +512,8 @@ class CurrentBundleTests(unittest.TestCase):
             patch(f"{module}._request_json", return_value={"rows": rows}) as discovery,
             patch(f"{module}.game_version_id", return_value=190),
             patch(f"{module}.time.sleep"),
-            patch(f"{module}.fetch_matches", return_value=[
-                match, dict(match, id=101, gameVersionId=191),
+            patch(f"{module}.fetch_matches", side_effect=[
+                [match], [dict(match, id=101, gameVersionId=191)],
             ]) as fetch,
         ):
             history = collect_stratz_history(
@@ -522,7 +522,7 @@ class CurrentBundleTests(unittest.TestCase):
             )
             self.assertIsNotNone(history)
             self.assertIn("avg_rank_tier%20%3D%2075", discovery.call_args.args[0].replace("+", "%20"))
-            fetch.assert_called_once_with([100, 101], "test-token")
+            self.assertEqual([call.args[0] for call in fetch.call_args_list], [[100], [101]])
             self.assertEqual(history["matchCount"], 1)
 
             # A replay of the same endpoint cannot re-fetch or double count.
@@ -530,10 +530,11 @@ class CurrentBundleTests(unittest.TestCase):
                 history, end_epoch=end, collected_at="2026-11-18T21:29:08Z",
                 token="test-token", scope=FIXTURE_SCOPE, logger=configure_logging(),
             ), history)
-            self.assertEqual(fetch.call_count, 1)
+            self.assertEqual(fetch.call_count, 2)
 
             # The old rows are outside the new window. The boundary match
             # belongs to this interval and contributes exactly once.
+            fetch.side_effect = None
             fetch.return_value = [dict(match, id=102, didRadiantWin=False)]
             combined = collect_stratz_history(
                 history, end_epoch=end + 60, collected_at="2026-11-18T21:30:08Z",
@@ -667,6 +668,7 @@ class ImmortalIntervalTests(unittest.TestCase):
         with (patch(f"{self.module}._request_json", return_value={"rows": rows}),
               patch(f"{self.module}.game_version_id", return_value=190),
               patch(f"{self.module}.time.sleep"),
+              patch(f"{self.module}.STRATZ_CANDIDATE_LIMIT", 2000),
               patch(f"{self.module}.fetch_matches", side_effect=[
                   [dict(self.match, id=i) for i in range(1, 1001)], RuntimeError("temporary outage")
               ])):

@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import json
 import logging
 import os
+import sqlite3
 from pathlib import Path
 import time
 from typing import Any
@@ -25,7 +26,8 @@ from .layout import (
 from .logging_utils import configure_logging, log_event
 from .ranking import PairObservation, RankedRelationship, hero_totals, rank_relationships
 
-from .stratz_preview import verified_immortal_pairs, fetch_matches, game_version_id, retry_after_seconds
+from .stratz_budget import verified_counts
+from .stratz_preview import PairCount, verified_immortal_pairs, fetch_matches, game_version_id, retry_after_seconds
 
 
 OPENDOTA_BASE_URL = "https://api.opendota.com/api"
@@ -584,7 +586,7 @@ def _iso_from_epoch(epoch: int) -> str:
 
 
 STRATZ_SETTLEMENT_SECONDS = 2 * 60 * 60
-STRATZ_CANDIDATE_LIMIT = 20_000
+STRATZ_CANDIDATE_LIMIT = 600
 STRATZ_COLLECTION_MODE = "complete-intervals-bulk"
 STRATZ_HISTORY_KEY = "stratzImmortalHistory"
 
@@ -664,18 +666,23 @@ LIMIT {STRATZ_CANDIDATE_LIMIT + 1}
         if processed and time.monotonic() >= deadline:
             end_epoch = ordered[processed][1]
             break
-        stop = min(processed + 1000, len(ordered))
+        stop = processed + 1
         while stop < len(ordered) and ordered[stop - 1][1] == ordered[stop][1]:
             stop += 1
         ids = [match_id for match_id, _ in ordered[processed:stop]]
         try:
-            time.sleep(1)
-            matches = fetch_matches(ids, token)
-            returned_ids = [match.get("id") for match in matches]
-            if len(returned_ids) != len(ids) or set(returned_ids) != set(ids):
-                raise RuntimeError("STRATZ did not return the complete candidate interval.")
-            counts = verified_immortal_pairs(matches, version)
-        except RuntimeError as exc:
+            def lookup(batch):
+                matches = fetch_matches(batch, token)
+                returned_ids = [match.get("id") for match in matches]
+                if len(returned_ids) != len(batch) or set(returned_ids) != set(batch):
+                    raise RuntimeError("STRATZ did not return the complete candidate interval.")
+                return verified_immortal_pairs(matches, version)
+
+            if os.environ.get("STRATZ_API_TOKEN"):
+                counts = {key: PairCount(*values) for key, values in verified_counts(ids, version, lookup).items()}
+            else:
+                counts = lookup(ids)
+        except (RuntimeError, OSError, sqlite3.Error) as exc:
             if not processed:
                 raise
             end_epoch = ordered[processed][1]
@@ -1121,7 +1128,7 @@ def generate(
                 payload, hero_map, end_epoch=end_epoch,
                 collected_at=generated_at_iso, token=stratz_token, logger=logger, scope=scope,
             )
-        except RuntimeError as exc:
+        except (RuntimeError, OSError, sqlite3.Error) as exc:
             if not history and not prior.get(STRATZ_HISTORY_KEY):
                 retained = previous_stratz_evidence(repo_root, payload, end_epoch, scope=scope)
                 replace_stratz_evidence(payload, retained)
