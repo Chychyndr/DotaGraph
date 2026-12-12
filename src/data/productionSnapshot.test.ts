@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import heroCatalog from "./heroCatalog.json";
+import heroCatalog from "./heroCatalog.json" with { type: "json" };
 import { buildDatasetFromProductionSnapshot } from "./productionSnapshot";
 
 const snapshot = (generatedAt = "2026-09-19T08:00:00Z") => {
@@ -113,7 +113,7 @@ describe("buildDatasetFromProductionSnapshot", () => {
     if (!result.ok) return;
 
     expect(result.data.scope.patch).toBe("7.41f");
-    expect(result.data.heroes).toHaveLength(127);
+    expect(result.data.heroes).toHaveLength(heroCatalog.length);
     expect(result.data.relationships).toHaveLength(1);
 
     const relationship = result.data.relationships[0];

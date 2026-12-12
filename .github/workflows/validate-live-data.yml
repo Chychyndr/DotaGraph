@@ -1,0 +1,61 @@
+name: Validate live matchup data
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - fix/automated-roster-refresh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dotagraph-live-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@v10.2.0
+      - name: Synchronize hero roster
+        run: uv run --locked --project pipeline python -m dotagraph_pipeline.sync_hero_roster
+      - name: Generate live data without publishing
+        shell: bash
+        env:
+          OPENDOTA_API_KEY: ${{ secrets.OPENDOTA_API_KEY }}
+          STRATZ_API_TOKEN: ${{ secrets.STRATZ_API_TOKEN }}
+        run: |
+          set -o pipefail
+          mkdir -p artifacts/pipeline
+          uv run --locked --project pipeline python -m dotagraph_pipeline.generate_current_bundle --verbose 2>&1 | tee artifacts/pipeline/live-preview.log
+      - name: Verify the registry and generated snapshot
+        run: |
+          uv run --locked --project pipeline python -m dotagraph_pipeline.sync_hero_roster --check
+          uv run --locked --project pipeline python -m unittest discover -s pipeline/tests -v
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install chromium
+      - run: npm run test:e2e
+      - name: Upload preview diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: live-data-preview
+          path: |
+            artifacts/pipeline/*.log
+            artifacts/screenshots
+          if-no-files-found: warn
+          retention-days: 7

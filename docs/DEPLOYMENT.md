@@ -27,6 +27,8 @@ It:
 
 The default branch requires pull requests, so scheduled refreshes never push generated data directly to `main`. Each refresh uses a short-lived automation branch and pull request, validates that exact branch with the normal `CI` workflow, merges only after CI succeeds, then explicitly dispatches `CI` on `main`. The explicit main dispatch is required because GitHub suppresses ordinary workflow chaining for events created with `GITHUB_TOKEN`. A successful main CI run then triggers the Pages workflow below through `workflow_run`, keeping automated refreshes behind the same validation and live-browser deployment gates as ordinary code changes.
 
+The refresh also synchronizes the append-only hero catalog and ID mapping from the approved OpenDota dotaconstants hero registry before generation and rechecks it afterward. Existing identity and order are retained; missing or changed IDs fail closed. The catalog, ID map and numeric snapshot are committed together, and CI rebuilds the portrait atlas from that catalog. A failed refresh leaves the previous deployment intact. OpenDota minute-level HTTP 429 responses wait at least 60 seconds before retrying; consecutive daily chunks are spaced by 10 seconds. Known database-pool exhaustion errors also trigger a 60-second cooldown, ordinary invalid requests fail immediately, and timed-out query windows can split down to one hour.
+
 ## Deployment sequence
 
 1. A commit reaches `main`.
