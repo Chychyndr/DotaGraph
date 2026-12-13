@@ -314,6 +314,18 @@ export function GraphView({
 
   const touches = useRef(new Map<number, { x: number; y: number }>());
   const suppressClick = useRef(false);
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    // Chromium can suppress the next tap after a fast drag. Claim only
+    // moves already handled by our camera, leaving ordinary taps native.
+    const claimGesture = (event: TouchEvent) => {
+      if (suppressClick.current && event.cancelable) event.preventDefault();
+    };
+    svg.addEventListener("touchmove", claimGesture, { passive: false });
+    return () => svg.removeEventListener("touchmove", claimGesture);
+  }, []);
+
   const handlePointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (event.button !== 0) return;
     const target = event.target;
