@@ -16,6 +16,7 @@ test("touch, resize and selection preserve the same world and every rate", async
     page
       .locator(".hero-node")
       .evaluateAll((nodes) => nodes.map((n) => [n.id, n.getAttribute("transform")]));
+  await page.evaluate(() => document.fonts.ready);
   const original = await positions();
   const frame = await camera.getAttribute("transform");
   const graph = page.locator(".graph");
@@ -46,6 +47,8 @@ test("touch, resize and selection preserve the same world and every rate", async
     await touch("touchMove", [110]);
     await touch("touchEnd", []);
     await expect(camera).not.toHaveAttribute("transform", zoomed!);
+    await expect(graph).not.toHaveClass(/graph-panning/);
+    await session.detach();
   }
   for (const [width, height] of [
     [844, 390],
@@ -54,11 +57,22 @@ test("touch, resize and selection preserve the same world and every rate", async
     [390, 844]
   ]) {
     await page.setViewportSize({ width, height });
-    await expect.poll(async () => (await graph.boundingBox())!.width).toBeLessThanOrEqual(width);
+    await expect
+      .poll(async () =>
+        graph.evaluate((svg: SVGSVGElement) => {
+          const box = svg.getBoundingClientRect();
+          const view = svg.viewBox.baseVal;
+          return (
+            view.width === box.width && view.height === box.height && box.width <= window.innerWidth
+          );
+        })
+      )
+      .toBe(true);
     await expect(page.locator(".hero-selected")).toHaveId("graph-hero-viper");
     expect(await positions()).toEqual(original);
     await expect(badge).toHaveCount(await page.locator(".edge-active").count());
     expect(await badge.count()).toBeGreaterThan(0);
+    await page.screenshot({ path: `artifacts/screenshots/touch-${browserName}-${width}x${height}.png` });
   }
   await expect(camera).toHaveAttribute("transform", frame!);
   await page.getByRole("button", { name: "Reset" }).tap();

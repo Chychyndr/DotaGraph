@@ -167,6 +167,17 @@ export function frameFocus(
             frame.bottom - y - dy
           );
           if (margin >= 30) score += weight + Math.min(0.13, (margin - 30) / 300);
+          // A desktop panel occupies part of the SVG. A neighbor to the
+          // left of this frame can still be on screen under the panel.
+          else if (
+            frame.left &&
+            margin < 0 &&
+            x + dx < frame.left &&
+            x + dx > -35 &&
+            y + dy > frame.top - 35 &&
+            y + dy < frame.bottom + 35
+          )
+            score -= 50;
           else if (margin > -38) score -= margin < 25 && margin > -35 ? 50 : 1;
         }
         if (score > best.score) best = { x, y, scale, score };

@@ -110,9 +110,12 @@ export function GraphView({
   const framed = useMemo(() => {
     const { left, right, top, bottom } = frame;
     if (selectedHero) {
-      // If the best partial fit forces two relationships through the same
-      // badge, try a little more room before accepting that compromise.
-      for (const minimum of [1, 1.12, 1.28, 1.45]) {
+      // Keep the most complete readable frame. A badly displaced name
+      // can look as if it belongs to a different hero in the same fan.
+      let best:
+        { score: number; geometry: ReturnType<typeof graphGeometry>; target: CameraState } | undefined;
+      for (const minimum of [1, 1.12, 1.28, 1.45, 1.65, 1.9]) {
+        if (best && minimum <= best.target.focusScale) continue;
         const focus = frameFocus(
           selectedHero,
           relatedHeroes,
@@ -132,19 +135,30 @@ export function GraphView({
             y: focus.y + (y - selectedHero.y) * focus.scale
           })
         );
-        if (minimum < 1.45 && [...geometry.edgeLabelPlacements.values()].some((p) => p.crowded)) continue;
-        return {
-          geometry,
-          target: {
-            anchorX: selectedHero.x,
-            anchorY: selectedHero.y,
-            panX: focus.x - WIDTH / 2,
-            panY: focus.y - HEIGHT / 2,
-            zoom: 1,
-            focusScale: focus.scale
-          }
-        };
+        const names = [...geometry.heroLabelPlacements.values()];
+        const blocked =
+          focus.score < 0 ||
+          names.some((p) => p.crowded) ||
+          [...geometry.edgeLabelPlacements.values()].some((p) => p.crowded);
+        if (blocked && (best || minimum < 1.9)) continue;
+        const score = focus.score - names.reduce((sum, p) => sum + Math.max(0, p.gap - 30) / 32, 0);
+        if (!best || score > best.score) {
+          best = {
+            score,
+            geometry,
+            target: {
+              anchorX: selectedHero.x,
+              anchorY: selectedHero.y,
+              panX: focus.x - WIDTH / 2,
+              panY: focus.y - HEIGHT / 2,
+              zoom: 1,
+              focusScale: focus.scale
+            }
+          };
+        }
+        if (names.every((p) => p.gap < 42)) break;
       }
+      if (best) return best;
     }
     const overview = calculateOverviewCamera(heroes, {
       width: right - left,
@@ -165,7 +179,17 @@ export function GraphView({
         focusScale: overview.scale
       }
     };
-  }, [frame, heroes, selectedHero, relatedHeroes, matchupHeroId, byId, WIDTH, HEIGHT, activeRelationships]);
+  }, [
+    frame,
+    heroes,
+    selectedHero,
+    relatedHeroes,
+    matchupHeroId,
+    byId,
+    WIDTH,
+    HEIGHT,
+    activeRelationships
+  ]);
   const { target } = framed;
   const [camera, setCameraState] = useState<CameraState>(target);
   const [isPanning, setIsPanning] = useState(false);
@@ -252,7 +276,8 @@ export function GraphView({
 
   const overviewRelationships = useMemo(() => selectOverviewBackbone(relationships), [relationships]);
   const hoverRelationships = useMemo(
-    () => (hoveredHeroId && !selectedHeroId ? selectHoverRelationships(hoveredHeroId, relationships) : []),
+    () =>
+      hoveredHeroId && !selectedHeroId ? selectHoverRelationships(hoveredHeroId, relationships) : [],
     [hoveredHeroId, relationships, selectedHeroId]
   );
   const visibleRelationships = useMemo(
@@ -513,7 +538,8 @@ export function GraphView({
               const isMatchup = Boolean(
                 matchupHeroId &&
                 isActive &&
-                (relationship.sourceHeroId === matchupHeroId || relationship.targetHeroId === matchupHeroId)
+                (relationship.sourceHeroId === matchupHeroId ||
+                  relationship.targetHeroId === matchupHeroId)
               );
               const edgeClass = [
                 "edge",
@@ -713,9 +739,10 @@ export function GraphView({
 
               if (!showLabel) return null;
 
-              const labelWidth = labelWidthFor(hero);
               const placement = heroLabelPlacements.get(hero.id);
               if (!placement) return null;
+              const labelWidth = placement.wrapped?.width ?? labelWidthFor(hero);
+              const labelHeight = placement.wrapped?.height ?? 20;
 
               return (
                 <g
@@ -727,13 +754,24 @@ export function GraphView({
                   <rect
                     className="hero-label-bg"
                     x={-labelWidth / 2}
-                    y="-10"
+                    y={-labelHeight / 2}
                     width={labelWidth}
-                    height="20"
+                    height={labelHeight}
                     rx="3"
                   />
                   <text className="hero-label" textAnchor="middle" dominantBaseline="central">
-                    {hero.name}
+                    {placement.wrapped ? (
+                      <>
+                        <tspan x="0" y="-7">
+                          {placement.wrapped.lines[0]}{" "}
+                        </tspan>
+                        <tspan x="0" y="7">
+                          {placement.wrapped.lines[1]}
+                        </tspan>
+                      </>
+                    ) : (
+                      hero.name
+                    )}
                   </text>
                 </g>
               );
@@ -750,7 +788,8 @@ export function GraphView({
             const isOutgoing = selectedHeroId === relationship.sourceHeroId;
             const isMatchup = Boolean(
               matchupHeroId &&
-              (relationship.sourceHeroId === matchupHeroId || relationship.targetHeroId === matchupHeroId)
+              (relationship.sourceHeroId === matchupHeroId ||
+                relationship.targetHeroId === matchupHeroId)
             );
 
             return (

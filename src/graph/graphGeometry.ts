@@ -9,15 +9,18 @@ const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(x, hi
 const widths = new Map<string, number>();
 let context: CanvasRenderingContext2D | null;
 function labelWidthFor(hero: Hero) {
+  return textWidth(hero.name);
+}
+function textWidth(name: string) {
   if (typeof document === "undefined" || !document.fonts?.check('600 12px "Mona Sans"'))
-    return Math.max(38, hero.name.length * 7 + 10);
-  if (!widths.has(hero.name)) {
+    return Math.max(38, name.length * 7 + 10);
+  if (!widths.has(name)) {
     context ??= document.createElement("canvas").getContext("2d");
-    if (!context) return hero.name.length * 8 + 10;
+    if (!context) return name.length * 8 + 10;
     context.font = '600 12px "Mona Sans", sans-serif';
-    widths.set(hero.name, Math.ceil(context.measureText(hero.name).width) + 8);
+    widths.set(name, Math.ceil(context.measureText(name).width) + 8);
   }
-  return widths.get(hero.name)!;
+  return widths.get(name)!;
 }
 
 const normalizeAngle = (angle: number) => {
@@ -75,7 +78,9 @@ export function graphGeometry(
   projectGraphPoint: (x: number, y: number) => { x: number; y: number }
 ) {
   const selectedHeroId = selectedHero?.id;
-  const activeIds = new Set(activeRelationships.flatMap((edge) => [edge.sourceHeroId, edge.targetHeroId]));
+  const activeIds = new Set(
+    activeRelationships.flatMap((edge) => [edge.sourceHeroId, edge.targetHeroId])
+  );
   const sizeScale = Math.min(1, cameraScale);
   const selectedRadius = clamp(cameraScale * 23, 26, 38);
   const radiusFor = (id: string) => {
@@ -117,7 +122,14 @@ export function graphGeometry(
         (n) => n.id === (incoming ? edge.sourceHeroId : edge.targetHeroId)
       )!;
       const obstacles = routingNodes.filter((n) => n !== origin && n !== neighbor);
-      const route = routeFromPort(origin, ports.get(neighbor.id)!, neighbor, obstacles, incoming, previous);
+      const route = routeFromPort(
+        origin,
+        ports.get(neighbor.id)!,
+        neighbor,
+        obstacles,
+        incoming,
+        previous
+      );
       previous.push({ ...route });
       route.points = route.points.map((p) => ({ x: p.x * sizeScale, y: p.y * sizeScale }));
       routes.set(edge.id, route);
@@ -157,7 +169,14 @@ export function graphGeometry(
           : center
             ? Math.atan2(n.y - center.y, n.x - center.x)
             : -Math.PI / 2;
-      return [{ ...n, width: labelWidthFor(hero), height: 20, preferredAngle }];
+      const words = hero.name.split(" ");
+      const split = Math.ceil(words.length / 2);
+      const lines = [words.slice(0, split).join(" "), words.slice(split).join(" ")];
+      const wrapped =
+        selectedHero && words.length > 1
+          ? { lines, width: Math.max(...lines.map(textWidth)), height: 34 }
+          : undefined;
+      return [{ ...n, width: labelWidthFor(hero), height: 20, preferredAngle, wrapped }];
     }),
     [...segments, ...badges.flatMap((b) => (b.leader ? [b.leader] : []))],
     [...nodes, ...arrowheads],

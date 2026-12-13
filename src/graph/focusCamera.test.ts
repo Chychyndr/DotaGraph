@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   calculateFocusScale,
   calculateOverviewCamera,
+  frameFocus,
   visibleViewBoxForViewport
 } from "./focusCamera";
 
@@ -93,4 +94,16 @@ describe("visibleViewBoxForViewport", () => {
     expect(visible.height).toBeCloseTo(760);
     expect(visible.width).toBeCloseTo(395.2, 1);
   });
+});
+
+it("keeps a distant left neighbor clear of an overlay or completely off stage", () => {
+  const panel = { left: 354, top: 0, right: 1366, bottom: 700 };
+  const origin = { x: 0, y: 0 };
+  const peers = [{ x: -821, y: -65 }, { x: -631, y: -232 }, { x: -490, y: 90 }];
+  const camera = frameFocus(origin, peers, panel);
+  for (const p of peers) {
+    const x = camera.x + p.x * camera.scale;
+    const y = camera.y + p.y * camera.scale;
+    expect(x < -25 || x > panel.left + 25 || y < -25 || y > panel.bottom + 25).toBe(true);
+  }
 });

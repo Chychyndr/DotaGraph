@@ -1,6 +1,10 @@
 import { useLayoutEffect, useState, type RefObject } from "react";
 
-export function useGraphFrame(ref: RefObject<SVGSVGElement | null>, selection: string, notices: boolean) {
+export function useGraphFrame(
+  ref: RefObject<SVGSVGElement | null>,
+  selection: string,
+  notices: boolean
+) {
   const [frame, setFrame] = useState({
     width: 1200,
     height: 760,
@@ -36,12 +40,22 @@ export function useGraphFrame(ref: RefObject<SVGSVGElement | null>, selection: s
       );
     };
     measure();
+    // Label widths measured during a cold load can use fallback metrics.
+    let disposed = false;
+    if (document.fonts && !document.fonts.check('600 12px "Mona Sans"')) {
+      document.fonts.ready.then(() => {
+        if (!disposed) setFrame((old) => ({ ...old }));
+      });
+    }
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(svg);
     if (card) observer.observe(card);
     if (warning) observer.observe(warning);
-    return () => observer.disconnect();
+    return () => {
+      disposed = true;
+      observer.disconnect();
+    };
   }, [ref, selection, notices]);
   return frame;
 }

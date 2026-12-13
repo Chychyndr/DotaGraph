@@ -21,12 +21,16 @@ export interface HeroLabelInput {
   width: number;
   height: number;
   preferredAngle: number;
+  wrapped?: { width: number; height: number; lines: string[] };
 }
 
 export interface HeroLabelPlacement {
   x: number;
   y: number;
   angle: number;
+  gap: number;
+  crowded?: boolean;
+  wrapped?: HeroLabelInput["wrapped"];
 }
 
 export interface HeroLabelBounds {
@@ -66,7 +70,10 @@ const rectFor = (x: number, y: number, width: number, height: number, gap = 0): 
 });
 
 const rectsOverlap = (left: Rect, right: Rect) =>
-  left.left < right.right && left.right > right.left && left.top < right.bottom && left.bottom > right.top;
+  left.left < right.right &&
+  left.right > right.left &&
+  left.top < right.bottom &&
+  left.bottom > right.top;
 
 const circleTouchesRect = (circle: HeroLabelObstacle, rect: Rect) => {
   if (
@@ -109,65 +116,82 @@ export function layoutHeroLabels(
   for (const input of inputs) {
     let best:
       | {
-          placement: HeroLabelPlacement;
+          placement: Omit<HeroLabelPlacement, "gap">;
           rect: Rect;
           score: number;
         }
       | undefined;
 
-    const halfWidth = input.width / 2;
-    const halfHeight = input.height / 2;
-
-    const nearby = obstacles.filter((o) => Math.abs(o.x - input.x) < 280 && Math.abs(o.y - input.y) < 250);
     const angles = candidateAngles(input.preferredAngle);
-    for (const extraDistance of [0, 5, 11, 18, 28, 40, 56, 74, 96, 124, 152, 180]) {
-      if (best && best.score <= extraDistance) break;
-      for (const angle of angles) {
-        const ux = Math.cos(angle),
-          uy = Math.sin(angle);
-        // Follow the boundary of the portrait expanded by the label box.
-        // Slide along its straight sections before searching farther away.
-        const radius = input.radius + LABEL_GAP + extraDistance;
-        const x = input.x + ux * radius + halfWidth * clampAxis(ux);
-        const y = input.y + uy * radius + halfHeight * clampAxis(uy);
-        const rect = rectFor(x, y, input.width, input.height, EDGE_GAP);
-        if (outsideBounds(rect, bounds)) continue;
-        const score =
-          extraDistance +
-          angularDistance(angle, input.preferredAngle) * (reserved.length ? 4 : 100) +
-          (placedRects.some((r) => rectsOverlap(r, rect)) ? 1e6 : 0) +
-          (nearby.some((o) => circleTouchesRect(o, rect)) ? 1e5 : 0) +
-          (segments.some((s) => intersects(rect, s)) ? 1e4 : 0);
-        if (!best || score < best.score) best = { placement: { x, y, angle }, rect, score };
-      }
-    }
-    // A dense fan can fill every preferred slot. Search the remaining
-    // space before accepting a collision in a physically exhausted frame.
-    if (
-      best &&
-      best.score >= 1e4 &&
-      bounds?.minX != null &&
-      bounds.maxX != null &&
-      bounds.minY != null &&
-      bounds.maxY != null
-    ) {
-      for (let y = bounds.minY + halfHeight + EDGE_GAP; y <= bounds.maxY - halfHeight - EDGE_GAP; y += 5) {
-        for (let x = bounds.minX + halfWidth + EDGE_GAP; x <= bounds.maxX - halfWidth - EDGE_GAP; x += 5) {
-          const score = Math.hypot(x - input.x, y - input.y);
-          if (score >= best.score) continue;
-          const rect = rectFor(x, y, input.width, input.height, EDGE_GAP);
-          if (
-            placedRects.some((r) => rectsOverlap(r, rect)) ||
-            obstacles.some((o) => circleTouchesRect(o, rect)) ||
-            segments.some((s) => intersects(rect, s))
-          )
-            continue;
-          best = { placement: { x, y, angle: Math.atan2(y - input.y, x - input.x) }, rect, score };
+    for (const wrapped of [undefined, input.wrapped]) {
+      const { width, height } = wrapped ?? input;
+      const penalty = wrapped ? 6 : 0;
+      const halfWidth = width / 2;
+      const halfHeight = height / 2;
+
+      const nearby = obstacles.filter(
+        (o) => Math.abs(o.x - input.x) < 250 + width && Math.abs(o.y - input.y) < 250 + height
+      );
+
+      for (const extraDistance of [0, 5, 11, 18, 28, 40, 56, 74, 96, 124, 152, 180]) {
+        if (best && best.score <= extraDistance) break;
+        for (const angle of angles) {
+          const ux = Math.cos(angle),
+            uy = Math.sin(angle);
+          // Follow the boundary of the portrait expanded by the label box.
+          // Slide along its straight sections before searching farther away.
+          const radius = input.radius + LABEL_GAP + extraDistance;
+          const x = input.x + ux * radius + halfWidth * clampAxis(ux);
+          const y = input.y + uy * radius + halfHeight * clampAxis(uy);
+          const rect = rectFor(x, y, width, height, EDGE_GAP);
+          if (outsideBounds(rect, bounds)) continue;
+          const score =
+            extraDistance +
+            penalty +
+            angularDistance(angle, input.preferredAngle) * (reserved.length ? 4 : 100) +
+            (placedRects.some((r) => rectsOverlap(r, rect)) ? 1e6 : 0) +
+            (nearby.some((o) => circleTouchesRect(o, rect)) ? 1e5 : 0) +
+            (segments.some((s) => intersects(rect, s)) ? 1e4 : 0);
+          if (!best || score < best.score) best = { placement: { x, y, angle, wrapped }, rect, score };
         }
       }
+      // A long name can slide along the top or bottom of a portrait.
+      // Probe these slots more finely before letting it drift to another node.
+      if (best && best.score > 28 && reserved.length) {
+        for (let dy = -56; dy <= 56; dy += 4) {
+          for (let dx = -halfWidth - 40; dx <= halfWidth + 40; dx += 4) {
+            const gap =
+              Math.hypot(Math.max(0, Math.abs(dx) - halfWidth), Math.max(0, Math.abs(dy) - halfHeight)) -
+              input.radius;
+            if (gap < 2) continue;
+            const score = gap + penalty + Math.hypot(dx, dy) * 0.12;
+            if (score >= best.score) continue;
+            const x = input.x + dx,
+              y = input.y + dy;
+            const rect = rectFor(x, y, width, height, 1.5);
+            if (
+              outsideBounds(rect, bounds) ||
+              placedRects.some((r) => rectsOverlap(r, rect)) ||
+              nearby.some((o) => circleTouchesRect(o, rect)) ||
+              segments.some((s) => intersects(rect, s))
+            )
+              continue;
+            best = { placement: { x, y, angle: Math.atan2(dy, dx), wrapped }, rect, score };
+          }
+        }
+      }
+
+      if (!input.wrapped || (best && best.score <= 28)) break;
     }
     if (!best) continue;
-    placements.set(input.id, best.placement);
+    if (best.score >= 1e4) best.placement.crowded = true;
+    const { width, height } = best.placement.wrapped ?? input;
+    const gap =
+      Math.hypot(
+        Math.max(0, Math.abs(best.placement.x - input.x) - width / 2),
+        Math.max(0, Math.abs(best.placement.y - input.y) - height / 2)
+      ) - input.radius;
+    placements.set(input.id, { ...best.placement, gap });
     placedRects.push(best.rect);
   }
 

@@ -94,41 +94,42 @@ try {
   console.log(url, browser.version(), ids.length, ids.slice(0, 4));
   await mkdir(root, { recursive: true });
   await writeFile(root + "/matrix.json", JSON.stringify({ ids, sizes, version: browser.version() }));
-  const queue = ids.flatMap((id) => sizes.map((size) => ({ size, id })));
+  const queue = [...ids];
   await Promise.all(
     Array.from({ length: Number(process.env.WORKERS || 4) }, async () => {
       const page = await browser.newPage({ reducedMotion: "reduce", deviceScaleFactor: 1 });
       page.on("pageerror", (error) => console.error(error));
-      let last, hero;
+      let last;
       while (queue.length) {
-        const { size, id } = queue.shift();
-        if (last !== size) {
-          const [width, height] = size.split("x").map(Number);
-          await page.setViewportSize({ width, height });
-          await mkdir(root + "/" + size, { recursive: true });
-          last = size;
-        }
-        const path = root + "/" + size + "/" + id;
-        if (hero !== id) {
-          await page.goto(url + "?hero=" + id);
-          hero = id;
-        }
-        await page.waitForFunction(
-          (id) =>
-            document.querySelector("#hero-atlas-image") &&
-            document.querySelector(".hero-selected")?.id === "graph-hero-" + id,
-          id
-        );
-        await page.evaluate(async () => {
-          await document.fonts.ready;
-          await new Promise((r) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r)))
+        const id = queue.shift();
+        for (const size of sizes) {
+          if (last !== size) {
+            const [width, height] = size.split("x").map(Number);
+            await page.setViewportSize({ width, height });
+            await mkdir(root + "/" + size, { recursive: true });
+            last = size;
+          }
+          const path = root + "/" + size + "/" + id;
+          if (size === sizes[0]) {
+            await page.goto(url + "?hero=" + id);
+          }
+          await page.waitForFunction(
+            (id) =>
+              document.querySelector("#hero-atlas-image") &&
+              document.querySelector(".hero-selected")?.id === "graph-hero-" + id,
+            id
           );
-        });
-        const data = await page.evaluate(inspect);
-        await writeFile(path + ".json", JSON.stringify(data));
-        await page.screenshot({ path: path + ".jpg", quality: 90, animations: "disabled" });
-        if (queue.length % 64 === 0) console.log(new Date(), queue.length);
+          await page.evaluate(async () => {
+            await document.fonts.ready;
+            await new Promise((r) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r)))
+            );
+          });
+          const data = await page.evaluate(inspect);
+          await writeFile(path + ".json", JSON.stringify(data));
+          await page.screenshot({ path: path + ".jpg", quality: 90, animations: "disabled" });
+        }
+        if (queue.length % 8 === 0) console.log(new Date(), queue.length);
       }
     })
   );
