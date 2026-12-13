@@ -88,3 +88,42 @@ test("touch, resize and selection preserve the same world and every rate", async
   await page.keyboard.press("Escape");
   await expect(page.locator(".context-card")).toHaveCount(0);
 });
+
+test("switching distant heroes keeps percentages in the graph on every frame", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/?hero=viper");
+  await expect(page.locator(".hero-selected")).toHaveId("graph-hero-viper");
+  await expect(page.locator("#hero-atlas-image")).toHaveCount(1);
+  const search = page.getByRole("combobox");
+  await search.fill("shadow shaman");
+  const frames = await page.evaluate(async () => {
+    const input = document.querySelector("input")!;
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    const seen = new Set<string>();
+    const faults: string[] = [];
+    const start = performance.now();
+    do {
+      await new Promise(requestAnimationFrame);
+      const selected = document.querySelector(".hero-selected")!.id;
+      seen.add(selected);
+      const box = document.querySelector(".graph")!.getBoundingClientRect();
+      const labels = [...document.querySelectorAll(".edge-label")];
+      if (labels.length !== document.querySelectorAll(".edge-active").length) faults.push("missing");
+      for (const [i, label] of labels.entries()) {
+        const a = label.getBoundingClientRect();
+        if (a.left < box.left || a.right > box.right || a.top < box.top || a.bottom > box.bottom)
+          faults.push("clipped " + label.textContent);
+        for (const other of labels.slice(i + 1)) {
+          const b = other.getBoundingClientRect();
+          if (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)
+            faults.push("overlap " + label.textContent);
+        }
+      }
+    } while (performance.now() - start < 650);
+    return { seen: [...seen], faults };
+  });
+  expect(frames.seen).toContain("graph-hero-shadow-shaman");
+  expect(frames.faults).toEqual([]);
+  await expect(page).toHaveURL(/hero=shadow-shaman/);
+});

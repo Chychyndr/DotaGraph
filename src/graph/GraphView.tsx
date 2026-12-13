@@ -228,7 +228,8 @@ export function GraphView({
       setCamera(target);
       return;
     }
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const switchingHero = last.selectedHeroId && selectedHeroId && last.selectedHeroId !== selectedHeroId;
+    if (switchingHero || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       setCamera(target);
       return;
     }
