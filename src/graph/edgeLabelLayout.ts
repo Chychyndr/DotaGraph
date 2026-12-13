@@ -1,3 +1,4 @@
+import { HEAD, distanceToSegment } from "./edgeRouting";
 export interface EdgeSegment {
   x1: number;
   y1: number;
@@ -33,6 +34,7 @@ export interface EdgeLabelPlacement {
   offset: number;
   scale: number;
   leader?: EdgeSegment;
+  crowded?: boolean;
 }
 
 export interface EdgeLabelBounds {
@@ -44,6 +46,8 @@ export interface EdgeLabelBounds {
 
 export interface EdgeLabelLayoutOptions {
   sizeScale?: number;
+  fixedSize?: boolean;
+  markers?: EdgeLabelObstacle[];
   bounds?: EdgeLabelBounds;
 }
 
@@ -57,30 +61,21 @@ const PREFERRED_T = 0.34;
 const MIN_LABEL_SCALE = 0.8;
 
 const safeEndMargin = (scale: number) =>
-  Math.hypot(
-    EDGE_LABEL_WIDTH * scale / 2 + LABEL_GAP,
-    EDGE_LABEL_HEIGHT * scale / 2 + LABEL_GAP
-  );
+  Math.hypot((EDGE_LABEL_WIDTH * scale) / 2 + LABEL_GAP, (EDGE_LABEL_HEIGHT * scale) / 2 + LABEL_GAP);
 
 const scaleForLength = (length: number, sizeScale: number) => {
   const minimumScale = MIN_LABEL_SCALE * sizeScale;
-  for (
-    let scale = sizeScale;
-    scale >= minimumScale;
-    scale -= 0.05 * sizeScale
-  ) {
+  for (let scale = sizeScale; scale >= minimumScale; scale -= 0.05 * sizeScale) {
     if (safeEndMargin(scale) * 2 <= length) return scale;
   }
   return minimumScale;
 };
 
-const segmentsFor = (input: EdgeLabelInput) =>
-  input.segments?.length ? input.segments : [input.segment];
+const segmentsFor = (input: EdgeLabelInput) => (input.segments?.length ? input.segments : [input.segment]);
 
 const pathLength = (segments: EdgeSegment[]) =>
   segments.reduce(
-    (total, segment) =>
-      total + Math.hypot(segment.x2 - segment.x1, segment.y2 - segment.y1),
+    (total, segment) => total + Math.hypot(segment.x2 - segment.x1, segment.y2 - segment.y1),
     0
   );
 
@@ -91,21 +86,17 @@ interface Rect {
   bottom: number;
 }
 
-const clamp = (value: number, min: number, max: number) =>
-  Math.min(max, Math.max(min, value));
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
 const rectFor = (x: number, y: number, scale = 1, gap = 0): Rect => ({
-  left: x - EDGE_LABEL_WIDTH * scale / 2 - gap,
-  right: x + EDGE_LABEL_WIDTH * scale / 2 + gap,
-  top: y - EDGE_LABEL_HEIGHT * scale / 2 - gap,
-  bottom: y + EDGE_LABEL_HEIGHT * scale / 2 + gap
+  left: x - (EDGE_LABEL_WIDTH * scale) / 2 - gap,
+  right: x + (EDGE_LABEL_WIDTH * scale) / 2 + gap,
+  top: y - (EDGE_LABEL_HEIGHT * scale) / 2 - gap,
+  bottom: y + (EDGE_LABEL_HEIGHT * scale) / 2 + gap
 });
 
 const rectanglesOverlap = (a: Rect, b: Rect) =>
-  a.left < b.right &&
-  a.right > b.left &&
-  a.top < b.bottom &&
-  a.bottom > b.top;
+  a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 
 const rectWithinBounds = (rect: Rect, bounds: EdgeLabelBounds) =>
   rect.left >= bounds.left &&
@@ -113,13 +104,14 @@ const rectWithinBounds = (rect: Rect, bounds: EdgeLabelBounds) =>
   rect.top >= bounds.top &&
   rect.bottom <= bounds.bottom;
 
-const rectangleOverlapArea = (a: Rect, b: Rect) => {
-  const width = Math.min(a.right, b.right) - Math.max(a.left, b.left);
-  const height = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
-  return width > 0 && height > 0 ? width * height : 0;
-};
-
 const circleTouchesRect = (obstacle: EdgeLabelObstacle, rect: Rect) => {
+  if (
+    obstacle.x < rect.left - obstacle.radius ||
+    obstacle.x > rect.right + obstacle.radius ||
+    obstacle.y < rect.top - obstacle.radius ||
+    obstacle.y > rect.bottom + obstacle.radius
+  )
+    return false;
   const closestX = clamp(obstacle.x, rect.left, rect.right);
   const closestY = clamp(obstacle.y, rect.top, rect.bottom);
   return Math.hypot(obstacle.x - closestX, obstacle.y - closestY) < obstacle.radius;
@@ -153,20 +145,13 @@ const candidateFor = (
   };
 };
 
-const candidateForPath = (
-  segments: EdgeSegment[],
-  t: number,
-  scale: number
-): EdgeLabelPlacement => {
+const candidateForPath = (segments: EdgeSegment[], t: number, scale: number): EdgeLabelPlacement => {
   const totalLength = pathLength(segments) || 1;
   let remaining = clamp(t, 0, 1) * totalLength;
 
   for (let index = 0; index < segments.length; index += 1) {
     const segment = segments[index];
-    const length = Math.hypot(
-      segment.x2 - segment.x1,
-      segment.y2 - segment.y1
-    );
+    const length = Math.hypot(segment.x2 - segment.x1, segment.y2 - segment.y1);
 
     if (remaining <= length || index === segments.length - 1) {
       const localT = length > 0 ? clamp(remaining / length, 0, 1) : 0;
@@ -185,49 +170,31 @@ const candidateForPath = (
   };
 };
 
-const candidateScore = (
-  placement: EdgeLabelPlacement,
-  placedRects: Rect[],
-  obstacles: EdgeLabelObstacle[],
-  rectObstacles: EdgeLabelRectObstacle[],
-  bounds: EdgeLabelBounds | undefined,
-  preferenceIndex: number,
-  preferredT: number
-) => {
-  const paddedRect = rectFor(
-    placement.x,
-    placement.y,
-    placement.scale,
-    LABEL_GAP
-  );
-
-  if (bounds && !rectWithinBounds(paddedRect, bounds)) {
-    return Number.POSITIVE_INFINITY;
-  }
-
-  let score =
-    Math.abs(placement.t - preferredT) * 40 +
-    preferenceIndex * 0.05 +
-    Math.abs(placement.offset) * 0.25 +
-    (1 - placement.scale) * 120;
-
-  for (const placed of placedRects) {
-    if (!rectanglesOverlap(paddedRect, placed)) continue;
-    score += 10_000 + rectangleOverlapArea(paddedRect, placed) * 20;
-  }
-
-  for (const obstacle of obstacles) {
-    if (circleTouchesRect(obstacle, paddedRect)) score += 5_000;
-  }
-
-  for (const obstacle of rectObstacles) {
-    if (rectanglesOverlap(paddedRect, rectObstacleFor(obstacle))) {
-      return Number.POSITIVE_INFINITY;
+export function intersects(rect: Rect, s: EdgeSegment) {
+  if (
+    Math.max(s.x1, s.x2) < rect.left ||
+    Math.min(s.x1, s.x2) > rect.right ||
+    Math.max(s.y1, s.y2) < rect.top ||
+    Math.min(s.y1, s.y2) > rect.bottom
+  )
+    return false;
+  let lo = 0,
+    hi = 1;
+  for (const [a, b, min, max] of [
+    [s.x1, s.x2, rect.left, rect.right],
+    [s.y1, s.y2, rect.top, rect.bottom]
+  ]) {
+    if (a === b) {
+      if (a < min || a > max) return false;
+    } else {
+      const t = (min - a) / (b - a),
+        u = (max - a) / (b - a);
+      lo = Math.max(lo, Math.min(t, u));
+      hi = Math.min(hi, Math.max(t, u));
     }
   }
-
-  return score;
-};
+  return lo <= hi;
+}
 
 export function layoutSourceAnchoredEdgeLabels(
   inputs: EdgeLabelInput[],
@@ -235,304 +202,154 @@ export function layoutSourceAnchoredEdgeLabels(
   rectObstacles: EdgeLabelRectObstacle[] = [],
   options: EdgeLabelLayoutOptions = {}
 ) {
-  const sizeScale = clamp(options.sizeScale ?? 1, 0.7, 1);
-  const minimumScale = MIN_LABEL_SCALE * sizeScale;
-  const beamWidth = 96;
-  const candidateLimit = 128;
-
-  const candidateSets = inputs.map((input) => {
-    const segments = segmentsFor(input);
-    const segment = segments[0];
-    const length = pathLength(segments) || 1;
-    const scale = scaleForLength(length, sizeScale);
-    const margin = safeEndMargin(scale);
-    const safeMinT = clamp(margin / length, MIN_T, 0.46);
-    const safeMaxT = clamp(1 - margin / length, 0.54, MAX_T);
-    const preferredT = clamp(
-      input.preferredT ?? PREFERRED_T,
-      safeMinT,
-      safeMaxT
-    );
-    const step = 0.04;
-    const sampledTs: number[] = [];
-
-    for (let t = safeMinT; t <= safeMaxT + 0.0001; t += step) {
-      sampledTs.push(t);
-    }
-    sampledTs.push(safeMinT, safeMaxT, preferredT);
-
-    const uniqueTs = [...new Set(sampledTs.map((value) => value.toFixed(4)))]
-      .map(Number)
-      .sort(
-        (a, b) =>
-          Math.abs(a - preferredT) - Math.abs(b - preferredT) ||
-          a - b
-      );
-
-    const candidateScales = [...new Set([
-      scale,
-      Math.max(
-        minimumScale,
-        Number((scale - 0.1 * sizeScale).toFixed(3))
-      ),
-      minimumScale
-    ])];
-
-    const rawCandidates: Array<{
-      placement: EdgeLabelPlacement;
-      extraPenalty: number;
-    }> = [];
-
-    for (const candidateScale of candidateScales) {
-      for (const t of uniqueTs) {
-        rawCandidates.push({
-          placement: candidateForPath(segments, t, candidateScale),
-          extraPenalty: 0
-        });
-      }
-    }
-
-    if (sizeScale >= 1) {
-      const emergencyScale = 0.7;
-      for (const t of uniqueTs) {
-        rawCandidates.push({
-          placement: candidateForPath(segments, t, emergencyScale),
-          extraPenalty: 25
-        });
-      }
-    }
-
-    if (input.source) {
-      const extraDistances = [
-        0, 12, 24, 36, 48, 60, 72, 84, 96, 108, 120
-      ];
-      const targetSegment = segments[segments.length - 1];
-      const totalLength = pathLength(segments) || 1;
-
-      const addExternalCandidates = (
-        edge: { x: number; y: number },
-        directionX: number,
-        directionY: number,
-        tForDistance: (distance: number) => number,
-        basePenalty: number
-      ) => {
-        candidateScales.forEach((externalScale) => {
-          const support =
-            Math.abs(directionX) * EDGE_LABEL_WIDTH * externalScale / 2 +
-            Math.abs(directionY) * EDGE_LABEL_HEIGHT * externalScale / 2;
-
-          extraDistances.forEach((extraDistance) => {
-            const distance = support + LABEL_GAP + extraDistance;
-            const x = edge.x + directionX * distance;
-            const y = edge.y + directionY * distance;
-
-            rawCandidates.push({
-              placement: {
-                x,
-                y,
-                t: tForDistance(distance),
-                offset: 0,
-                scale: externalScale,
-                leader: {
-                  x1: edge.x,
-                  y1: edge.y,
-                  x2: x - directionX * (support + 1),
-                  y2: y - directionY * (support + 1)
-                }
-              },
-              extraPenalty: basePenalty + extraDistance * 1.5
-            });
-          });
-        });
-      };
-
-      const sourceDx = segment.x2 - segment.x1;
-      const sourceDy = segment.y2 - segment.y1;
-      const sourceLength = Math.hypot(sourceDx, sourceDy) || 1;
-      addExternalCandidates(
-        { x: segment.x1, y: segment.y1 },
-        -sourceDx / sourceLength,
-        -sourceDy / sourceLength,
-        (distance) => -distance / totalLength,
-        150
-      );
-
-      const targetDx = targetSegment.x2 - targetSegment.x1;
-      const targetDy = targetSegment.y2 - targetSegment.y1;
-      const targetLength = Math.hypot(targetDx, targetDy) || 1;
-      addExternalCandidates(
-        { x: targetSegment.x2, y: targetSegment.y2 },
-        targetDx / targetLength,
-        targetDy / targetLength,
-        (distance) => 1 + distance / totalLength,
-        220
-      );
-    }
-
-    const candidates = rawCandidates
-      .map(({ placement, extraPenalty }, index) => ({
-        placement,
-        score:
-          candidateScore(
-            placement,
-            [],
-            obstacles,
-            rectObstacles,
-            options.bounds,
-            index,
-            placement.leader ? placement.t : preferredT
-          ) + extraPenalty
-      }))
-      .filter(({ score }) => Number.isFinite(score) && score < 5_000)
-      .sort(
-        (left, right) =>
-          left.score - right.score ||
-          Number(Boolean(left.placement.leader)) -
-            Number(Boolean(right.placement.leader)) ||
-          left.placement.scale - right.placement.scale ||
-          left.placement.t - right.placement.t ||
-          left.placement.x - right.placement.x ||
-          left.placement.y - right.placement.y
-      )
-      .slice(0, candidateLimit);
-
-    return {
-      input,
-      length,
-      candidates
-    };
+  const scale = options.sizeScale ?? 1;
+  const bounds = options.bounds;
+  const portraits = rectObstacles.map(rectObstacleFor);
+  const taken: Rect[] = [];
+  const leaders: EdgeSegment[] = [];
+  const placements = new Map<string, EdgeLabelPlacement>();
+  const edges = inputs.map((input) => {
+    const path = segmentsFor(input);
+    return { input, path, length: pathLength(path) || 1 };
   });
+  // Place short visible spans first. Distant endpoints can lie outside the
+  // frame, so sample along the full polyline including both ends.
+  const inside = (x: number, y: number) =>
+    !bounds || (x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom);
+  const spans = edges
+    .map(({ input, path, length }) => {
+      const preferred = input.preferredT ?? PREFERRED_T;
+      const steps = Math.ceil(length / 5);
+      const anchors = [preferred, ...Array.from({ length: steps + 1 }, (_, i) => i / steps)]
+        .map((t) => candidateForPath(path, t, scale))
+        .filter((p) => inside(p.x, p.y))
+        .sort((a, b) => Math.abs(a.t - preferred) - Math.abs(b.t - preferred));
+      return { input, path, length, anchors };
+    })
+    .sort((a, b) => a.anchors.length - b.anchors.length || a.length - b.length);
 
-  const solveOrder = [...candidateSets].sort(
-    (left, right) =>
-      left.candidates.length - right.candidates.length ||
-      left.length - right.length ||
-      left.input.id.localeCompare(right.input.id)
-  );
-
-  const findConflictFreePlacements = () => {
-    const placements = new Map<string, EdgeLabelPlacement>();
-    const rects: Rect[] = [];
-    let visited = 0;
-    const visitLimit = 500_000;
-
-    const search = (setIndex: number): boolean => {
-      if (setIndex >= solveOrder.length) return true;
-      if (visited >= visitLimit) return false;
-
-      const set = solveOrder[setIndex];
-      for (const candidate of set.candidates) {
-        visited += 1;
-        const rect = rectFor(
-          candidate.placement.x,
-          candidate.placement.y,
-          candidate.placement.scale,
-          LABEL_GAP
-        );
-        if (rects.some((placed) => rectanglesOverlap(rect, placed))) {
-          continue;
+  for (const { input, path, length, anchors } of spans) {
+    const foreign = edges.filter((e) => e.input !== input).flatMap((e) => e.path);
+    const valid = (rect: Rect) =>
+      (!bounds || rectWithinBounds(rect, bounds)) &&
+      !taken.some((r) => rectanglesOverlap(rect, r)) &&
+      !portraits.some((r) => rectanglesOverlap(rect, r)) &&
+      !options.markers?.some((o) => circleTouchesRect(o, rect)) &&
+      !obstacles.some((o) => circleTouchesRect(o, rect)) &&
+      !leaders.some((s) => intersects(rect, s));
+    let choice: EdgeLabelPlacement | undefined;
+    let fallback: EdgeLabelPlacement | undefined;
+    const sizes = options.fixedSize ? [scale] : [scaleForLength(length, scale), 0.8, 0.7];
+    for (const size of sizes) {
+      for (const point of anchors) {
+        if (point.t < MIN_T || point.t > MAX_T) continue;
+        const rect = rectFor(point.x, point.y, size, LABEL_GAP);
+        if (!valid(rect)) continue;
+        const placement = { ...point, scale: size };
+        if (foreign.some((s) => intersects(rect, s))) fallback ??= placement;
+        else {
+          choice = placement;
+          break;
         }
-
-        placements.set(set.input.id, candidate.placement);
-        rects.push(rect);
-        if (search(setIndex + 1)) return true;
-        rects.pop();
-        placements.delete(set.input.id);
-
-        if (visited >= visitLimit) return false;
       }
-
-      return false;
-    };
-
-    return search(0) ? new Map(placements) : null;
-  };
-
-  interface LayoutState {
-    score: number;
-    key: string;
-    placements: Map<string, EdgeLabelPlacement>;
-    rects: Rect[];
-  }
-
-  let states: LayoutState[] = [{
-    score: 0,
-    key: "",
-    placements: new Map(),
-    rects: []
-  }];
-
-  for (const set of solveOrder) {
-    const nextStates: LayoutState[] = [];
-
-    states.forEach((state) => {
-      set.candidates.forEach((candidate, candidateIndex) => {
-        const rect = rectFor(
-          candidate.placement.x,
-          candidate.placement.y,
-          candidate.placement.scale,
-          LABEL_GAP
-        );
-        if (state.rects.some((placed) => rectanglesOverlap(rect, placed))) {
-          return;
-        }
-
-        const placements = new Map(state.placements);
-        placements.set(set.input.id, candidate.placement);
-        nextStates.push({
-          score: state.score + candidate.score,
-          key: `${state.key}:${candidateIndex.toString().padStart(3, "0")}`,
-          placements,
-          rects: [...state.rects, rect]
-        });
-      });
-    });
-
-    if (!nextStates.length) {
-      const conflictFree = findConflictFreePlacements();
-      if (conflictFree) return conflictFree;
-
-      const fallback = set.candidates[0];
-      if (!fallback) continue;
-
-      states = states.map((state, stateIndex) => {
-        const placements = new Map(state.placements);
-        placements.set(set.input.id, fallback.placement);
-        return {
-          score: state.score + fallback.score + 50_000,
-          key: `${state.key}:fallback-${stateIndex}`,
-          placements,
-          rects: [
-            ...state.rects,
-            rectFor(
-              fallback.placement.x,
-              fallback.placement.y,
-              fallback.placement.scale,
-              LABEL_GAP
-            )
-          ]
-        };
-      });
-      continue;
+      if (choice) break;
     }
-
-    nextStates.sort(
-      (left, right) =>
-        left.score - right.score ||
-        left.key.localeCompare(right.key)
-    );
-    states = nextStates.slice(0, beamWidth);
+    // A leader starts on this edge and ends under the badge. Reject the
+    // whole segment if it would pass through a ring or an earlier badge.
+    if (!choice && input.source) {
+      const tryLeader = (p: EdgeLabelPlacement, x: number, y: number) => {
+        const rect = rectFor(x, y, scale, LABEL_GAP);
+        if (!valid(rect) || path.some((s) => intersects(rect, s))) return;
+        const leader = { x1: p.x, y1: p.y, x2: x, y2: y };
+        if (
+          obstacles.some((o) => distanceToSegment(o, p, { x, y }) < o.radius + 1) ||
+          taken.some((r) => intersects(r, leader))
+        )
+          return;
+        const candidate = { ...p, x, y, leader };
+        if (foreign.some((s) => intersects(rect, s))) fallback ??= candidate;
+        else choice = candidate;
+      };
+      // A collinear extension may start outside a terminal portrait. Never
+      // draw its hidden portion through the portrait.
+      if (!options.fixedSize) {
+        for (const reverse of [true, false]) {
+          const s = reverse ? path[0] : path[path.length - 1];
+          const x = reverse ? s.x1 : s.x2,
+            y = reverse ? s.y1 : s.y2;
+          const norm = Math.hypot(s.x2 - s.x1, s.y2 - s.y1) || 1;
+          const ux = ((s.x2 - s.x1) / norm) * (reverse ? -1 : 1),
+            uy = ((s.y2 - s.y1) / norm) * (reverse ? -1 : 1);
+          for (let d = 28; d <= 156 && !choice; d += 4) {
+            const px = x + d * ux,
+              py = y + d * uy;
+            const rect = rectFor(px, py, scale, LABEL_GAP);
+            if (!valid(rect)) continue;
+            const anchor = {
+              x: px - ux * 26,
+              y: py - uy * 26,
+              t: reverse ? -d / length : 1 + d / length,
+              offset: 0,
+              scale
+            };
+            if (!obstacles.some((o) => distanceToSegment(o, anchor, { x: px, y: py }) < o.radius))
+              choice = { ...anchor, x: px, y: py, leader: { x1: anchor.x, y1: anchor.y, x2: px, y2: py } };
+          }
+        }
+      }
+      const samples = anchors.filter((p) => p.t * length <= length - HEAD && p.t * length >= 0.5);
+      for (let gap = 4; gap <= 112 && !choice; gap += 7) {
+        for (const p of samples) {
+          for (let i = 0; i < 16 && !choice; i++) {
+            const a = (i * Math.PI) / 8;
+            tryLeader(
+              p,
+              p.x + Math.cos(a) * ((EDGE_LABEL_WIDTH * scale) / 2 + gap),
+              p.y + Math.sin(a) * ((EDGE_LABEL_HEIGHT * scale) / 2 + gap)
+            );
+          }
+          if (choice) break;
+        }
+        if (gap > 74 && fallback && samples.length > 12) break;
+      }
+    }
+    if (!choice && input.source && anchors.length) {
+      // Search tighter increments around the short free span at a fan port.
+      for (let d = 14; d <= 154 && !choice; d += 4) {
+        for (const p of anchors) {
+          if (p.t * length > length - HEAD) continue;
+          for (let k = 0; k < 32; k++) {
+            const x = p.x + Math.cos((k * Math.PI) / 16) * d,
+              y = p.y + Math.sin((k * Math.PI) / 16) * d;
+            const rect = rectFor(x, y, scale, 1.5);
+            if (!valid(rect) || obstacles.some((o) => distanceToSegment(o, p, { x, y }) < o.radius + 0.7))
+              continue;
+            const candidate = { ...p, x, y, leader: { x1: p.x, y1: p.y, x2: x, y2: y } };
+            if (taken.some((r) => intersects(r, candidate.leader))) continue;
+            if (foreign.some((s) => intersects(rect, s))) {
+              fallback ??= candidate;
+              continue;
+            }
+            choice = candidate;
+            break;
+          }
+          if (choice) break;
+        }
+      }
+    }
+    if (!choice) {
+      choice = {
+        ...(fallback ?? anchors[0] ?? candidateForPath(path, 0.5, scale)),
+        crowded: anchors.length > 0
+      };
+    }
+    placements.set(input.id, choice);
+    taken.push(rectFor(choice.x, choice.y, choice.scale, LABEL_GAP));
+    if (choice.leader) leaders.push(choice.leader);
   }
-
-  return states[0]?.placements ?? new Map<string, EdgeLabelPlacement>();
+  return placements;
 }
 
-export function edgeLabelRectsOverlap(
-  a: EdgeLabelPlacement,
-  b: EdgeLabelPlacement
-) {
-  return rectanglesOverlap(
-    rectFor(a.x, a.y, a.scale, LABEL_GAP),
-    rectFor(b.x, b.y, b.scale, LABEL_GAP)
-  );
+export function edgeLabelRectsOverlap(a: EdgeLabelPlacement, b: EdgeLabelPlacement) {
+  return rectanglesOverlap(rectFor(a.x, a.y, a.scale, LABEL_GAP), rectFor(b.x, b.y, b.scale, LABEL_GAP));
 }

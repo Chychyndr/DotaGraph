@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { Hero, MatchupRelationship } from "../domain/types";
 import { formatPercent } from "../domain/relationships";
 import { HeroPortrait } from "./HeroPortrait";
@@ -28,9 +29,10 @@ function RelationRows({
   return (
     <div className="relation-list">
       {relationships.map((relationship) => {
-        const neighborId = relationship.sourceHeroId === selectedHeroId
-          ? relationship.targetHeroId
-          : relationship.sourceHeroId;
+        const neighborId =
+          relationship.sourceHeroId === selectedHeroId
+            ? relationship.targetHeroId
+            : relationship.sourceHeroId;
         const neighbor = heroesById.get(neighborId);
         const source = heroesById.get(relationship.sourceHeroId);
         const target = heroesById.get(relationship.targetHeroId);
@@ -58,6 +60,7 @@ function RelationRows({
 }
 
 export function HeroCard({ hero, incoming, outgoing, onMatchup, heroesById }: HeroCardProps) {
+  const [expanded, setExpanded] = useState(false);
   return (
     <aside className="context-card" aria-label={`${hero.name} counter summary`}>
       <div className="card-hero">
@@ -68,28 +71,39 @@ export function HeroCard({ hero, incoming, outgoing, onMatchup, heroesById }: He
         )}
       </div>
 
-      <div className="card-section">
-        <div className="section-heading incoming-text">
-          <span>Countered by</span>
+      <button
+        type="button"
+        className="summary-toggle"
+        aria-expanded={expanded}
+        aria-controls="counter-lists"
+        onClick={() => setExpanded(!expanded)}
+      >
+        {expanded ? "Hide matchups" : "Show matchups"}
+      </button>
+      <div id="counter-lists">
+        <div className="card-section">
+          <div className="section-heading incoming-text">
+            <span>Countered by</span>
+          </div>
+          <RelationRows
+            relationships={incoming}
+            selectedHeroId={hero.id}
+            onMatchup={onMatchup}
+            heroesById={heroesById}
+          />
         </div>
-        <RelationRows
-          relationships={incoming}
-          selectedHeroId={hero.id}
-          onMatchup={onMatchup}
-          heroesById={heroesById}
-        />
-      </div>
 
-      <div className="card-section">
-        <div className="section-heading outgoing-text">
-          <span>Counters</span>
+        <div className="card-section">
+          <div className="section-heading outgoing-text">
+            <span>Counters</span>
+          </div>
+          <RelationRows
+            relationships={outgoing}
+            selectedHeroId={hero.id}
+            onMatchup={onMatchup}
+            heroesById={heroesById}
+          />
         </div>
-        <RelationRows
-          relationships={outgoing}
-          selectedHeroId={hero.id}
-          onMatchup={onMatchup}
-          heroesById={heroesById}
-        />
       </div>
     </aside>
   );

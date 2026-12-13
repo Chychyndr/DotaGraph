@@ -22,39 +22,26 @@ export interface EdgeRouteSegment {
 }
 
 const DEFAULT_CLEARANCE = 5;
-const OFFSET_STEPS = [28, 38, 50, 64, 80, 98, 118, 140, 180, 240];
 
-const clamp = (value: number, min: number, max: number) =>
-  Math.min(max, Math.max(min, value));
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
 const distance = (left: EdgeRoutePoint, right: EdgeRoutePoint) =>
   Math.hypot(right.x - left.x, right.y - left.y);
 
-const projectionT = (
-  point: EdgeRoutePoint,
-  start: EdgeRoutePoint,
-  end: EdgeRoutePoint
-) => {
+const projectionT = (point: EdgeRoutePoint, start: EdgeRoutePoint, end: EdgeRoutePoint) => {
   const dx = end.x - start.x;
   const dy = end.y - start.y;
   const lengthSquared = dx * dx + dy * dy;
   if (!lengthSquared) return 0;
 
-  return (
-    ((point.x - start.x) * dx + (point.y - start.y) * dy) /
-    lengthSquared
-  );
+  return ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared;
 };
 
-export const distanceToSegment = (
-  point: EdgeRoutePoint,
-  start: EdgeRoutePoint,
-  end: EdgeRoutePoint
-) => {
+export const distanceToSegment = (point: EdgeRoutePoint, start: EdgeRoutePoint, end: EdgeRoutePoint) => {
   const t = clamp(projectionT(point, start, end), 0, 1);
   const x = start.x + (end.x - start.x) * t;
   const y = start.y + (end.y - start.y) * t;
-  return Math.hypot(point.x - x, point.y - y);
+  return Math.sqrt((point.x - x) ** 2 + (point.y - y) ** 2);
 };
 
 const segmentIsClear = (
@@ -62,11 +49,7 @@ const segmentIsClear = (
   end: EdgeRoutePoint,
   obstacles: EdgeRouteObstacle[],
   clearance: number
-) =>
-  obstacles.every(
-    (obstacle) =>
-      distanceToSegment(obstacle, start, end) >= obstacle.radius + clearance
-  );
+) => obstacles.every((obstacle) => distanceToSegment(obstacle, start, end) >= obstacle.radius + clearance);
 
 export const routeSegments = (route: EdgeRoute): EdgeRouteSegment[] =>
   route.points.slice(1).map((point, index) => ({
@@ -76,179 +59,150 @@ export const routeSegments = (route: EdgeRoute): EdgeRouteSegment[] =>
     y2: point.y
   }));
 
-const routeIsClear = (
-  points: EdgeRoutePoint[],
-  obstacles: EdgeRouteObstacle[],
-  clearance: number
-) =>
-  points
-    .slice(1)
-    .every((point, index) =>
-      segmentIsClear(points[index], point, obstacles, clearance)
-    );
-
-const routeLength = (points: EdgeRoutePoint[]) =>
-  points
-    .slice(1)
-    .reduce((total, point, index) => total + distance(points[index], point), 0);
-
-const blockingObstacles = (
-  start: EdgeRoutePoint,
-  end: EdgeRoutePoint,
-  obstacles: EdgeRouteObstacle[],
-  clearance: number
-) =>
-  obstacles
-    .filter(
-      (obstacle) =>
-        distanceToSegment(obstacle, start, end) < obstacle.radius + clearance
-    )
-    .map((obstacle) => ({
-      obstacle,
-      t: clamp(projectionT(obstacle, start, end), 0, 1)
-    }))
-    .sort((left, right) => left.t - right.t || left.obstacle.id.localeCompare(right.obstacle.id));
-
-const uniqueTs = (values: number[]) =>
-  [...new Set(values.map((value) => clamp(value, 0.12, 0.88).toFixed(4)))]
-    .map(Number);
-
+// The shortest path around disjoint padded circles only needs waypoints
+// near blocked segments. Add obstacles lazily so distant portraits cost one
+// distance check and never generate hundreds of visibility vertices.
 export function routeEdgeAroundObstacles(
   start: EdgeRoutePoint,
   end: EdgeRoutePoint,
   obstacles: EdgeRouteObstacle[],
   clearance = DEFAULT_CLEARANCE
 ): EdgeRoute {
-  const blockers = blockingObstacles(start, end, obstacles, clearance);
-  if (!blockers.length) {
-    return {
-      points: [start, end],
-      detoured: false,
-      blockers: []
-    };
+  const blockers = obstacles.filter((o) => distanceToSegment(o, start, end) < o.radius + clearance);
+  if (!blockers.length) return { points: [start, end], detoured: false, blockers: [] };
+  const nearby = obstacles.filter((o) => distanceToSegment(o, start, end) < o.radius + clearance + 85);
+  const expanded = new Set<EdgeRouteObstacle>();
+  const vertices = [start, end];
+  const costs = [0, Infinity];
+  const parents = [-1, -1];
+  const visited = new Set<number>();
+
+  function addVertices(circle: EdgeRouteObstacle) {
+    if (expanded.has(circle)) return;
+    expanded.add(circle);
+    const r = (circle.radius + clearance + 0.25) / Math.cos(Math.PI / 10);
+    for (let k = 0; k < 10; k++) {
+      const angle = (k * Math.PI) / 5;
+      const point = { x: circle.x + r * Math.cos(angle), y: circle.y + r * Math.sin(angle) };
+      if (!segmentIsClear(point, point, nearby, clearance)) continue;
+      vertices.push(point);
+      costs.push(Infinity);
+      parents.push(-1);
+    }
   }
 
-  const dx = end.x - start.x;
-  const dy = end.y - start.y;
-  const length = Math.hypot(dx, dy) || 1;
-  const nx = -dy / length;
-  const ny = dx / length;
-  const blockerTs = blockers.map(({ t }) => t);
-  const minT = Math.min(...blockerTs);
-  const maxT = Math.max(...blockerTs);
-  const averageT =
-    blockerTs.reduce((sum, value) => sum + value, 0) / blockerTs.length;
-  const centerT = (minT + maxT) / 2;
-  const candidateTs = uniqueTs([
-    averageT,
-    centerT,
-    ...blockerTs,
-    0.5
-  ]).sort(
-    (left, right) =>
-      Math.abs(left - averageT) - Math.abs(right - averageT) || left - right
+  blockers.forEach(addVertices);
+  while (true) {
+    let next = -1;
+    let best = Infinity;
+    for (let i = 0; i < vertices.length; i++) {
+      if (visited.has(i)) continue;
+      const estimate = costs[i] + distance(vertices[i], end);
+      if (estimate < best) {
+        best = estimate;
+        next = i;
+      }
+    }
+    if (next < 0) {
+      // Tight zoom can close the clearance corridor. Retry with stroke
+      // clearance only, never send a line on a viewport-sized excursion.
+      if (clearance > 1) return routeEdgeAroundObstacles(start, end, obstacles, 1);
+      throw new Error("Overlapping graph obstacles leave no route");
+    }
+    if (next === 1) break;
+    visited.add(next);
+    const from = vertices[next];
+    for (const o of nearby) {
+      if (distanceToSegment(o, from, end) < o.radius + clearance) addVertices(o);
+    }
+    for (let i = 1; i < vertices.length; i++) {
+      if (visited.has(i)) continue;
+      const cost = costs[next] + distance(from, vertices[i]) + (i === 1 ? 0 : 1.5);
+      if (cost < costs[i] && segmentIsClear(from, vertices[i], nearby, clearance)) {
+        costs[i] = cost;
+        parents[i] = next;
+      }
+    }
+  }
+  const points = [];
+  for (let i = 1; i >= 0; i = parents[i]) points.unshift(vertices[i]);
+  return { points, detoured: true, blockers: blockers.map((o) => o.id) };
+}
+
+export const HEAD = 8;
+export const GAP = 4;
+
+export function toward(a: EdgeRoutePoint, b: EdgeRoutePoint, length: number) {
+  const t = length / (distance(a, b) || 1);
+  return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+}
+
+// Distribute shared endpoints in angular order, retaining the original
+// bearings where there is room. Relax across the 0/2π seam, too.
+export function fanPorts(center: EdgeRouteObstacle, neighbors: EdgeRouteObstacle[]) {
+  const turn = 2 * Math.PI;
+  const fan = neighbors
+    .map((n) => ({
+      id: n.id,
+      angle: Math.atan2(n.y - center.y, n.x - center.x)
+    }))
+    .sort((a, b) => a.angle - b.angle);
+  const separation = Math.min(turn / fan.length, 13 / (center.radius + GAP));
+  for (let pass = 0; pass < 24 && fan.length > 1; pass++) {
+    fan.forEach((a, i) => {
+      const b = fan[(i + 1) % fan.length];
+      const delta = b.angle - a.angle + (i === fan.length - 1 ? turn : 0);
+      if (delta < separation) {
+        a.angle -= (separation - delta) / 2;
+        b.angle += (separation - delta) / 2;
+      }
+    });
+  }
+  return new Map(
+    fan.map(({ id, angle }) => [
+      id,
+      {
+        x: center.x + Math.cos(angle) * (center.radius + GAP),
+        y: center.y + Math.sin(angle) * (center.radius + GAP)
+      }
+    ])
   );
+}
 
-  let best:
-    | {
-        points: EdgeRoutePoint[];
-        score: number;
+export function routeFromPort(
+  center: EdgeRouteObstacle,
+  port: EdgeRoutePoint,
+  neighbor: EdgeRouteObstacle,
+  obstacles: EdgeRouteObstacle[],
+  incoming: boolean,
+  previous: EdgeRoute[]
+) {
+  const lead = toward(center, port, center.radius + GAP + HEAD + 2);
+  // Reserve a few points along earlier shafts so nearly parallel links
+  // take separate passages through the same group of portraits.
+  const lanes: EdgeRouteObstacle[] = [];
+  for (const { points } of previous) {
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1],
+        b = points[i];
+      const length = distance(a, b);
+      const alignment = Math.abs((b.x - a.x) * (neighbor.x - lead.x) + (b.y - a.y) * (neighbor.y - lead.y));
+      if (alignment < 0.97 * length * distance(lead, neighbor)) continue;
+      for (let d = 15; d < length; d += 32) {
+        const p = toward(a, b, d);
+        if (
+          distance(p, lead) > 18 &&
+          distance(p, neighbor) > 40 &&
+          distanceToSegment(p, lead, neighbor) < 20
+        )
+          lanes.push({ ...p, radius: 3, id: "lane" });
       }
-    | undefined;
-
-  const consider = (points: EdgeRoutePoint[], scoreBias: number) => {
-    if (!routeIsClear(points, obstacles, clearance)) return;
-    const score = routeLength(points) + scoreBias;
-    if (!best || score < best.score) {
-      best = { points, score };
-    }
-  };
-
-  for (const offset of OFFSET_STEPS) {
-    for (const side of [1, -1]) {
-      for (const t of candidateTs) {
-        const base = {
-          x: start.x + dx * t,
-          y: start.y + dy * t
-        };
-        const waypoint = {
-          x: base.x + nx * offset * side,
-          y: base.y + ny * offset * side
-        };
-        consider(
-          [start, waypoint, end],
-          offset * 0.1 + (side < 0 ? 0.01 : 0)
-        );
-      }
-
-      const beforeT = clamp(minT - 0.08, 0.1, 0.78);
-      const afterT = clamp(maxT + 0.08, 0.22, 0.9);
-      const before = {
-        x: start.x + dx * beforeT + nx * offset,
-        y: start.y + dy * beforeT + ny * offset
-      };
-      const after = {
-        x: start.x + dx * afterT + nx * offset,
-        y: start.y + dy * afterT + ny * offset
-      };
-      consider([start, before, after, end], offset * 0.1 + 2);
-
-      const beforeMirror = {
-        x: start.x + dx * beforeT - nx * offset,
-        y: start.y + dy * beforeT - ny * offset
-      };
-      const afterMirror = {
-        x: start.x + dx * afterT - nx * offset,
-        y: start.y + dy * afterT - ny * offset
-      };
-      consider([start, beforeMirror, afterMirror, end], offset * 0.1 + 2.01);
     }
   }
-
-  if (!best) {
-    for (const offset of [80, 120, 180, 240, 320, 440]) {
-      for (const side of [1, -1]) {
-        const shiftedStart = {
-          x: start.x + nx * offset * side,
-          y: start.y + ny * offset * side
-        };
-        const shiftedEnd = {
-          x: end.x + nx * offset * side,
-          y: end.y + ny * offset * side
-        };
-        consider(
-          [start, shiftedStart, shiftedEnd, end],
-          offset * 0.2 + (side < 0 ? 0.01 : 0)
-        );
-      }
-
-      if (best) break;
-    }
-  }
-
-  if (!best) {
-    const fallbackOffset = OFFSET_STEPS[OFFSET_STEPS.length - 1];
-    const t = clamp(averageT, 0.12, 0.88);
-    const base = {
-      x: start.x + dx * t,
-      y: start.y + dy * t
-    };
-    best = {
-      points: [
-        start,
-        {
-          x: base.x + nx * fallbackOffset,
-          y: base.y + ny * fallbackOffset
-        },
-        end
-      ],
-      score: Number.POSITIVE_INFINITY
-    };
-  }
-
-  return {
-    points: best.points,
-    detoured: true,
-    blockers: blockers.map(({ obstacle }) => obstacle.id)
-  };
+  const route = routeEdgeAroundObstacles(lead, neighbor, [...obstacles, ...lanes], 4);
+  const points = route.points;
+  points[points.length - 1] = toward(neighbor, points[points.length - 2], neighbor.radius + GAP);
+  points.unshift(port);
+  if (incoming) points.reverse();
+  return { ...route, points };
 }

@@ -261,6 +261,9 @@ test("desktop focus keeps hero names clear of the card and viewport edges", asyn
     "spectre"
   ]) {
     await page.goto(`/?hero=${heroId}`);
+    await expect(page.locator(".hero-selected")).toHaveId("graph-hero-" + heroId);
+    await expect(page.locator("#hero-atlas-image")).toHaveCount(1);
+    await page.evaluate(() => document.fonts.ready);
     await page.waitForTimeout(520);
 
     const geometry = await page.evaluate(() => {
@@ -438,7 +441,8 @@ test("focused win-rate labels stay source-anchored and do not overlap", async ({
     if (external === "true") {
       await expect(leader).toHaveCount(1);
       expect(await leader.boundingBox()).not.toBeNull();
-      expect(t < 0 || t > 1).toBe(true);
+      expect(t).toBeGreaterThanOrEqual(0);
+      expect(t).toBeLessThanOrEqual(1);
     } else {
       await expect(leader).toHaveCount(0);
       expect(t).toBeGreaterThanOrEqual(0.12);
@@ -503,6 +507,9 @@ test("focus win-rate badges stay attached to rendered relationship paths", async
     "chen"
   ]) {
     await page.goto(`/?hero=${heroId}`);
+    await expect(page.locator(".hero-selected")).toHaveId("graph-hero-" + heroId);
+    await expect(page.locator("#hero-atlas-image")).toHaveCount(1);
+    await page.evaluate(() => document.fonts.ready);
     await page.waitForTimeout(520);
 
     // A new patch can leave a low-sample hero with no eligible counters.
@@ -536,22 +543,6 @@ test("focus win-rate badges stay attached to rendered relationship paths", async
         x: matrix.a * x + matrix.c * y + matrix.e,
         y: matrix.b * x + matrix.d * y + matrix.f
       });
-
-      const pointToLineDistance = (
-        point: { x: number; y: number },
-        start: { x: number; y: number },
-        end: { x: number; y: number }
-      ) => {
-        const dx = end.x - start.x;
-        const dy = end.y - start.y;
-        const length = Math.hypot(dx, dy);
-        if (length <= 1e-9) return Math.hypot(point.x - start.x, point.y - start.y);
-
-        return Math.abs(
-          dx * (start.y - point.y) -
-          (start.x - point.x) * dy
-        ) / length;
-      };
 
       const pointToSegmentDistance = (
         point: { x: number; y: number },
@@ -647,29 +638,21 @@ test("focus win-rate badges stay attached to rendered relationship paths", async
             leader.y2.baseVal.value,
             leaderMatrix
           );
-          const continuationStart = labelT > 1
-            ? screenPoints[screenPoints.length - 2]
-            : screenPoints[0];
-          const continuationEnd = labelT > 1
-            ? screenPoints[screenPoints.length - 1]
-            : screenPoints[1];
-
           leaderLength = Math.hypot(
             leaderEnd.x - leaderStart.x,
             leaderEnd.y - leaderStart.y
           );
           leaderLineDistance = Math.max(
-            pointToLineDistance(
-              leaderStart,
-              continuationStart,
-              continuationEnd
-            ),
-            pointToLineDistance(
-              leaderEnd,
-              continuationStart,
-              continuationEnd
-            )
+            Math.min(...screenPoints.slice(1).map((p,i) =>
+              pointToSegmentDistance(leaderStart, screenPoints[i],p))),
+            Math.hypot(leaderEnd.x-center.x,leaderEnd.y-center.y)
           );
+          for (const ring of document.querySelectorAll(".node-ring")) {
+            const rect=ring.getBoundingClientRect();
+            const r=rect.width/2;
+            if (pointToSegmentDistance({x:rect.left+r,y:rect.top+r},leaderStart,leaderEnd)<r+.6)
+              throw new Error("Leader crossed a hero ring");
+          }
         }
 
         return {
@@ -690,17 +673,18 @@ test("focus win-rate badges stay attached to rendered relationship paths", async
     });
 
     expect(geometry.rows.length).toBeGreaterThan(0);
+    expect(geometry.rows.length).toBe(await page.locator(".edge-active").count());
     for (const row of geometry.rows) {
       expect(row.offset).toBe(0);
       if (row.external) {
         expect(row.leaderExists).toBe(true);
         expect(
-          row.t < 0 || row.t > 1,
+          row.t >= 0 && row.t <= 1,
           `${heroId}: ${row.source}->${row.target}`
         ).toBe(true);
         expect(
           row.leaderLineDistance,
-          `${heroId}: ${row.source}->${row.target} leader left the relationship continuation`
+          `${heroId}: ${row.source}->${row.target} leader detached from its route or badge`
         ).toBeLessThan(1.25);
         expect(
           row.leaderLength,
@@ -718,7 +702,7 @@ test("focus win-rate badges stay attached to rendered relationship paths", async
   expect(heroesWithBadges).toBeGreaterThan(0);
 });
 
-test("mobile Focus uses compact win-rate badges", async ({ page }) => {
+test("mobile Focus keeps every badge at readable CSS dimensions", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/?hero=viper", { waitUntil: "networkidle" });
   await page.waitForTimeout(520);
@@ -736,9 +720,9 @@ test("mobile Focus uses compact win-rate badges", async ({ page }) => {
 
   expect(geometry.length).toBeGreaterThan(0);
   for (const badge of geometry) {
-    expect(badge.width).toBeLessThanOrEqual(38.5);
-    expect(badge.height).toBeLessThanOrEqual(15.5);
-    expect(badge.scale).toBeLessThanOrEqual(0.8);
+    expect(badge.width).toBeCloseTo(46, 1);
+    expect(badge.height).toBeCloseTo(18, 1);
+    expect(badge.scale).toBe(1);
   }
 });
 
@@ -1346,7 +1330,7 @@ test("mouse wheel zooms the graph", async ({ page }) => {
     .not.toBe(before);
 });
 
-test("desktop hero selection only pans the existing overview camera for the card", async ({ page }) => {
+test("desktop Focus frames the selected hero in the actual card-free area", async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto("/");
 
@@ -1375,11 +1359,19 @@ test("desktop hero selection only pans the existing overview camera for the card
   expect(beforeParts).not.toBeNull();
   expect(afterParts).not.toBeNull();
 
-  expect(afterParts![0] - beforeParts![0]).toBeCloseTo(180, 1);
-  expect(afterParts![1]).toBeCloseTo(beforeParts![1], 4);
-  expect(afterParts![2]).toBeCloseTo(beforeParts![2], 4);
-  expect(afterParts![3]).toBeCloseTo(beforeParts![3], 4);
-  expect(afterParts![4]).toBeCloseTo(beforeParts![4], 4);
+  const card = (await page.locator(".context-card").boundingBox())!;
+  const selected = (await page.locator(".hero-selected .hero-portrait-node").boundingBox())!;
+  const anchor = (await page.locator(".hero-selected").getAttribute("transform"))!.match(/[-.0-9]+/g)!.map(Number);
+  expect(afterParts![3]).toBeCloseTo(-anchor[0], 4);
+  expect(afterParts![4]).toBeCloseTo(-anchor[1], 4);
+  expect(afterParts![2]).toBeGreaterThanOrEqual(1);
+  expect(selected.x).toBeGreaterThan(card.x+card.width);
+  expect(selected.x+selected.width).toBeLessThan(1366);
+  expect(selected.y).toBeGreaterThan(68);
+  expect(selected.y+selected.height).toBeLessThan(768);
+  expect(selected.width).toBeGreaterThanOrEqual(48);
+  expect(afterParts![0]).toBeCloseTo(selected.x+selected.width/2,1);
+  expect(afterParts![1]).toBeCloseTo(selected.y+selected.height/2-68,1);
   await expect(page).toHaveURL(/hero=underlord/);
 
   const activeHeroes = page.locator(".hero-active");
@@ -1388,7 +1380,7 @@ test("desktop hero selection only pans the existing overview camera for the card
   expect(activeCount).toBeLessThanOrEqual(10);
 });
 
-test("reduced-motion desktop selection applies only the card pan immediately", async ({ page }) => {
+test("reduced-motion desktop selection frames immediately", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto("/");

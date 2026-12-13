@@ -21,6 +21,8 @@ from .config import (
 from .layout import (
     WeightedEdge,
     compute_layout,
+    focus_edges,
+    refine_positions,
     layout_metrics,
     spread_layout_positions,
 )
@@ -1117,13 +1119,20 @@ def generate(
     positions = spread_layout_positions(
         positions, max_nearest_distance=MAX_LAYOUT_NEAREST_DISTANCE
     )
-    metrics = layout_metrics(positions, weighted_edges)
+    visible = focus_edges(
+        ((item.source, item.target) for item in ranked), scope.max_visible_per_direction
+    )
+    positions = refine_positions(positions, visible)
+    metrics = layout_metrics(positions, visible)
     # Layout-only edges may use 100+ observations. Never create an edge for an
     # unobserved hero just to meet a coverage target.
     eligible = {slug for edge in layout_fallback_candidates for slug in (edge.source, edge.target)}
     covered = {slug for edge in layout_relationships for slug in (edge.source, edge.target)}
     if eligible != covered:
         raise RuntimeError("Layout omitted heroes with eligible matchup evidence")
+    # Coverage includes seed affinities below the headline threshold.
+    metrics["coveredNodeCount"] = len(covered)
+    metrics["isolatedNodeCount"] = len(catalog_slugs - covered)
     metrics["heroesWithoutLayoutEvidence"] = sorted(catalog_slugs - eligible)
 
     qualifying_pair_count = sum(

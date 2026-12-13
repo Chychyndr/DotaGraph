@@ -127,3 +127,17 @@ describe("layoutHeroLabels", () => {
     );
   });
 });
+
+it("wraps a name when the full width would cross an occupied lane", () => {
+  const wrapped = { width: 52, height: 34, lines: ["First", "Second"] };
+  const input = {
+    id: "hero", x: 60, y: 60, width: 110, height: 20, radius: 15,
+    preferredAngle: Math.PI / 2, wrapped
+  };
+  const result = layoutHeroLabels(
+    [input], [{ x1: 18, y1: 0, x2: 18, y2: 120 }], [input],
+    { minX: 0, maxX: 120, minY: 0, maxY: 120 }
+  ).get(input.id)!;
+  expect(result.wrapped).toEqual(wrapped);
+  expect(result.crowded).toBeFalsy();
+});

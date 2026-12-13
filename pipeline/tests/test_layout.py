@@ -7,6 +7,8 @@ from dotagraph_pipeline.layout import (
     WeightedEdge,
     compute_layout,
     layout_metrics,
+    focus_edges,
+    refine_positions,
     spread_layout_positions,
 )
 
@@ -20,6 +22,18 @@ class LayoutTests(unittest.TestCase):
             WeightedEdge("lich", "pugna", 0.8),
             WeightedEdge("spectre", "viper", 0.7),
         ]
+
+    def test_focus_refinement_preserves_slots_and_new_heroes(self) -> None:
+        edges = focus_edges([("a", "b"), ("a", "c"), ("d", "b")], 1)
+        self.assertEqual([edge.weight for edge in edges], [1, 0.5, 0.5])
+        seed = {key: (i * 80 + 40, 100.) for i, key in enumerate("acdbx")}
+        spread = refine_positions(seed, [])
+        refined = refine_positions(seed, edges)
+        self.assertEqual(refined, refine_positions(dict(reversed(seed.items())), edges))
+        self.assertEqual(refined["x"], seed["x"])
+        self.assertEqual(set(refined.values()), set(spread.values()))
+        self.assertLess(layout_metrics(refined, edges)["weightedMeanDistance"],
+                        layout_metrics(spread, edges)["weightedMeanDistance"])
 
     def test_layout_is_deterministic(self) -> None:
         first = compute_layout(self.nodes, self.edges, iterations=180)

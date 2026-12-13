@@ -1,8 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useGraphFrame } from "./useGraphFrame";
+import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, WheelEvent as ReactWheelEvent } from "react";
 import type { Hero, MatchupRelationship, SelectedRelations } from "../domain/types";
 import { formatPercent } from "../domain/relationships";
-import { findHeroInDirection, findNearestHeroToPoint, type GraphNavigationDirection } from "./keyboardNavigation";
+import {
+  findHeroInDirection,
+  findNearestHeroToPoint,
+  type GraphNavigationDirection
+} from "./keyboardNavigation";
 import {
   HERO_ATLAS_CELL_SIZE,
   HERO_ATLAS_HEIGHT,
@@ -11,28 +16,18 @@ import {
   getHeroSpriteCell
 } from "../data/heroSprite";
 import { usePortraitAsset } from "../components/PortraitProvider";
-import {
-  EDGE_LABEL_HEIGHT,
-  EDGE_LABEL_WIDTH,
-  layoutSourceAnchoredEdgeLabels
-} from "./edgeLabelLayout";
-import {
-  calculateFocusScale,
-  calculateOverviewCamera,
-  visibleViewBoxForViewport
-} from "./focusCamera";
+import { EDGE_LABEL_HEIGHT, EDGE_LABEL_WIDTH } from "./edgeLabelLayout";
+import { frameFocus, calculateOverviewCamera } from "./focusCamera";
 import {
   mergeVisibleRelationships,
   selectHoverRelationships,
   selectOverviewBackbone
 } from "./relationshipVisibility";
-import { layoutHeroLabels } from "./heroLabelLayout";
-import {
-  routeEdgeAroundObstacles,
-  routeSegments
-} from "./edgeRouting";
+import { HEAD } from "./edgeRouting";
+import { graphGeometry } from "./graphGeometry";
 
 interface GraphViewProps {
+  notices: boolean;
   heroes: Hero[];
   relationships: MatchupRelationship[];
   selectedHeroId: string | null;
@@ -63,77 +58,19 @@ interface CameraState {
   focusScale: number;
 }
 
-const WIDTH = 1200;
-const HEIGHT = 760;
 const MIN_ZOOM = 0.55;
 const MAX_ZOOM = 2.4;
 const DRAG_THRESHOLD = 5;
 const CAMERA_DURATION = 460;
-const COMPACT_VIEWPORT_QUERY = "(max-width: 640px)";
-const COMPACT_FOCUS_OFFSET_Y = -120;
-const DESKTOP_FOCUS_OFFSET_X = 180;
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
-const clamp = (value: number, min: number, max: number) =>
-  Math.min(max, Math.max(min, value));
+const lerp = (from: number, to: number, progress: number) => from + (to - from) * progress;
 
-const lerp = (from: number, to: number, progress: number) =>
-  from + (to - from) * progress;
-
-const easeOutQuart = (progress: number) =>
-  1 - Math.pow(1 - progress, 4);
-
-const normalizeAngle = (angle: number) => {
-  const fullTurn = Math.PI * 2;
-  const normalized = angle % fullTurn;
-  return normalized < 0 ? normalized + fullTurn : normalized;
-};
-
-const largestAngularGap = (
-  center: { x: number; y: number },
-  neighbors: Array<{ x: number; y: number }>
-) => {
-  if (!neighbors.length) {
-    return { angle: -Math.PI / 2, halfGap: Math.PI };
-  }
-
-  const angles = neighbors
-    .map((neighbor) =>
-      normalizeAngle(Math.atan2(neighbor.y - center.y, neighbor.x - center.x))
-    )
-    .sort((a, b) => a - b);
-
-  if (angles.length === 1) {
-    return {
-      angle: normalizeAngle(angles[0] + Math.PI),
-      halfGap: Math.PI
-    };
-  }
-
-  let bestStart = angles[0];
-  let bestGap = -1;
-
-  for (let index = 0; index < angles.length; index += 1) {
-    const start = angles[index];
-    const end =
-      index === angles.length - 1
-        ? angles[0] + Math.PI * 2
-        : angles[index + 1];
-    const gap = end - start;
-
-    if (gap > bestGap) {
-      bestGap = gap;
-      bestStart = start;
-    }
-  }
-
-  return {
-    angle: normalizeAngle(bestStart + bestGap / 2),
-    halfGap: bestGap / 2
-  };
-};
+const easeOutQuart = (progress: number) => 1 - Math.pow(1 - progress, 4);
 
 export function GraphView({
   heroes,
+  notices,
   relationships,
   selectedHeroId,
   hoveredHeroId,
@@ -146,9 +83,6 @@ export function GraphView({
 }: GraphViewProps) {
   const portraitAsset = usePortraitAsset();
   const byId = useMemo(() => new Map(heroes.map((hero) => [hero.id, hero])), [heroes]);
-  const initialCompactViewport = window.matchMedia(COMPACT_VIEWPORT_QUERY).matches;
-  const [isCompactViewport, setIsCompactViewport] = useState(initialCompactViewport);
-  const [svgViewport, setSvgViewport] = useState({ width: WIDTH, height: HEIGHT });
   const selectedHero = selectedHeroId ? byId.get(selectedHeroId) : undefined;
   const relatedHeroes = useMemo(() => {
     if (!selectedHeroId) return [];
@@ -165,79 +99,107 @@ export function GraphView({
     });
   }, [byId, selectedHeroId, selectedRelations]);
 
-  const visibleGraphSpan = useMemo(
-    () => visibleViewBoxForViewport(
-      svgViewport.width,
-      svgViewport.height,
-      WIDTH,
-      HEIGHT,
-      isCompactViewport ? "slice" : "meet"
-    ),
-    [isCompactViewport, svgViewport]
+  const svgRef = useRef<SVGSVGElement>(null);
+  const frame = useGraphFrame(svgRef, selectedHeroId + "/" + matchupHeroId, notices);
+  const { width: WIDTH, height: HEIGHT } = frame;
+  const isCompactViewport = WIDTH <= 640;
+  const activeRelationships = useMemo(
+    () => [...selectedRelations.incoming, ...selectedRelations.outgoing],
+    [selectedRelations]
   );
-  const edgeLabelBounds = useMemo(
-    () => ({
-      left: (WIDTH - visibleGraphSpan.width) / 2,
-      right: (WIDTH + visibleGraphSpan.width) / 2,
-      top: (HEIGHT - visibleGraphSpan.height) / 2,
-      bottom: (HEIGHT + visibleGraphSpan.height) / 2
-    }),
-    [visibleGraphSpan.height, visibleGraphSpan.width]
-  );
-
-  const overviewCamera = useMemo(
-    () =>
-      calculateOverviewCamera(heroes, {
-        width: WIDTH,
-        height: HEIGHT
-      }),
-    [heroes]
-  );
-  const targetFocusScale =
-    selectedHero && isCompactViewport
-      ? calculateFocusScale(selectedHero, relatedHeroes, {
-          ...visibleGraphSpan,
-          offsetY: COMPACT_FOCUS_OFFSET_Y,
-          paddingX: 60,
-          paddingY: 54
-        })
-      : overviewCamera.scale;
-
-  const initialCamera: CameraState = {
-    anchorX:
-      selectedHero && initialCompactViewport
-        ? selectedHero.x
-        : overviewCamera.anchorX,
-    anchorY:
-      selectedHero && initialCompactViewport
-        ? selectedHero.y
-        : overviewCamera.anchorY,
-    panX:
-      selectedHero && !initialCompactViewport
-        ? DESKTOP_FOCUS_OFFSET_X
-        : 0,
-    panY: selectedHero && initialCompactViewport ? COMPACT_FOCUS_OFFSET_Y : 0,
-    zoom: 1,
-    focusScale:
-      selectedHero && initialCompactViewport
-        ? targetFocusScale
-        : overviewCamera.scale
-  };
-
-  const [camera, setCameraState] = useState<CameraState>(initialCamera);
+  const framed = useMemo(() => {
+    const { left, right, top, bottom } = frame;
+    if (selectedHero) {
+      // Keep the most complete readable frame. A badly displaced name
+      // can look as if it belongs to a different hero in the same fan.
+      let best:
+        { score: number; geometry: ReturnType<typeof graphGeometry>; target: CameraState } | undefined;
+      for (const minimum of [1, 1.12, 1.28, 1.45, 1.65, 1.9]) {
+        if (best && minimum <= best.target.focusScale) continue;
+        const focus = frameFocus(
+          selectedHero,
+          relatedHeroes,
+          frame,
+          matchupHeroId ? byId.get(matchupHeroId) : undefined,
+          minimum
+        );
+        const geometry = graphGeometry(
+          heroes,
+          activeRelationships,
+          selectedHero,
+          null,
+          focus.scale,
+          frame,
+          (x, y) => ({
+            x: focus.x + (x - selectedHero.x) * focus.scale,
+            y: focus.y + (y - selectedHero.y) * focus.scale
+          })
+        );
+        const names = [...geometry.heroLabelPlacements.values()];
+        const blocked =
+          focus.score < 0 ||
+          names.some((p) => p.crowded) ||
+          [...geometry.edgeLabelPlacements.values()].some((p) => p.crowded);
+        if (blocked && (best || minimum < 1.9)) continue;
+        const score = focus.score - names.reduce((sum, p) => sum + Math.max(0, p.gap - 30) / 32, 0);
+        if (!best || score > best.score) {
+          best = {
+            score,
+            geometry,
+            target: {
+              anchorX: selectedHero.x,
+              anchorY: selectedHero.y,
+              panX: focus.x - WIDTH / 2,
+              panY: focus.y - HEIGHT / 2,
+              zoom: 1,
+              focusScale: focus.scale
+            }
+          };
+        }
+        if (names.every((p) => p.gap < 42)) break;
+      }
+      if (best) return best;
+    }
+    const overview = calculateOverviewCamera(heroes, {
+      width: right - left,
+      height: bottom - top,
+      minScale: 0.15,
+      maxScale: 2,
+      paddingX: Math.min(42, WIDTH * 0.04),
+      paddingY: Math.min(42, HEIGHT * 0.06)
+    });
+    return {
+      geometry: null,
+      target: {
+        anchorX: overview.anchorX,
+        anchorY: overview.anchorY,
+        panX: (left + right - WIDTH) / 2,
+        panY: (top + bottom - HEIGHT) / 2,
+        zoom: 1,
+        focusScale: overview.scale
+      }
+    };
+  }, [
+    frame,
+    heroes,
+    selectedHero,
+    relatedHeroes,
+    matchupHeroId,
+    byId,
+    WIDTH,
+    HEIGHT,
+    activeRelationships
+  ]);
+  const { target } = framed;
+  const [camera, setCameraState] = useState<CameraState>(target);
   const [isPanning, setIsPanning] = useState(false);
   const initialKeyboardHero = selectedHeroId
     ? byId.get(selectedHeroId)
     : findNearestHeroToPoint(heroes, WIDTH / 2, HEIGHT / 2);
   const [keyboardHeroId, setKeyboardHeroId] = useState<string | null>(initialKeyboardHero?.id ?? null);
   const cameraRef = useRef(camera);
-  const svgRef = useRef<SVGSVGElement>(null);
   const animationFrameRef = useRef<number | null>(null);
-  const previousCameraTargetRef = useRef(
-    `${selectedHeroId ?? ""}:${initialCompactViewport}:${
-      selectedHero ? targetFocusScale.toFixed(4) : overviewCamera.scale.toFixed(4)
-    }:${overviewCamera.anchorX.toFixed(2)}:${overviewCamera.anchorY.toFixed(2)}`
-  );
+  const previous = useRef({ target, selectedHeroId, matchupHeroId });
   const previousKeyboardSelectionRef = useRef(selectedHeroId);
   const dragRef = useRef<DragState | null>(null);
 
@@ -256,32 +218,18 @@ export function GraphView({
     }
   };
 
-  useEffect(() => {
-    const cameraTargetKey = `${selectedHeroId ?? ""}:${isCompactViewport}:${
-      selectedHero ? targetFocusScale.toFixed(4) : overviewCamera.scale.toFixed(4)
-    }:${overviewCamera.anchorX.toFixed(2)}:${overviewCamera.anchorY.toFixed(2)}`;
-    if (previousCameraTargetRef.current === cameraTargetKey) return;
-    previousCameraTargetRef.current = cameraTargetKey;
-
+  useLayoutEffect(() => {
+    const last = previous.current;
+    previous.current = { target, selectedHeroId, matchupHeroId };
+    if (last.target === target) return;
+    const moving = animationFrameRef.current !== null;
     cancelCameraAnimation();
-
-    const compactSelected =
-      selectedHeroId && isCompactViewport
-        ? byId.get(selectedHeroId)
-        : undefined;
-    const target: CameraState = {
-      anchorX: compactSelected?.x ?? overviewCamera.anchorX,
-      anchorY: compactSelected?.y ?? overviewCamera.anchorY,
-      panX:
-        selectedHeroId && !isCompactViewport
-          ? DESKTOP_FOCUS_OFFSET_X
-          : 0,
-      panY: compactSelected ? COMPACT_FOCUS_OFFSET_Y : 0,
-      zoom: 1,
-      focusScale: compactSelected ? targetFocusScale : overviewCamera.scale
-    };
-
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (last.selectedHeroId === selectedHeroId && last.matchupHeroId === matchupHeroId && !moving) {
+      setCamera(target);
+      return;
+    }
+    const switchingHero = last.selectedHeroId && selectedHeroId && last.selectedHeroId !== selectedHeroId;
+    if (switchingHero || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       setCamera(target);
       return;
     }
@@ -305,62 +253,15 @@ export function GraphView({
       if (rawProgress < 1) {
         animationFrameRef.current = window.requestAnimationFrame(tick);
       } else {
+        setCamera(target);
         animationFrameRef.current = null;
       }
     };
 
     animationFrameRef.current = window.requestAnimationFrame(tick);
-
-    return cancelCameraAnimation;
-  }, [
-    selectedHeroId,
-    selectedHero,
-    byId,
-    isCompactViewport,
-    targetFocusScale,
-    overviewCamera
-  ]);
+  }, [target, selectedHeroId, matchupHeroId]);
 
   useEffect(() => cancelCameraAnimation, []);
-
-  useEffect(() => {
-    const svg = svgRef.current;
-    if (!svg) return;
-
-    const updateViewport = () => {
-      const rect = svg.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
-
-      setSvgViewport((current) => {
-        if (
-          Math.abs(current.width - rect.width) < 0.5 &&
-          Math.abs(current.height - rect.height) < 0.5
-        ) {
-          return current;
-        }
-
-        return { width: rect.width, height: rect.height };
-      });
-    };
-
-    updateViewport();
-
-    if (typeof ResizeObserver === "undefined") return;
-
-    const observer = new ResizeObserver(updateViewport);
-    observer.observe(svg);
-    return () => observer.disconnect();
-  }, []);
-
-  useEffect(() => {
-    const media = window.matchMedia(COMPACT_VIEWPORT_QUERY);
-    const onChange = (event: MediaQueryListEvent) => setIsCompactViewport(event.matches);
-
-    setIsCompactViewport(media.matches);
-    media.addEventListener("change", onChange);
-    return () => media.removeEventListener("change", onChange);
-  }, []);
-
 
   useEffect(() => {
     if (previousKeyboardSelectionRef.current === selectedHeroId) return;
@@ -374,299 +275,75 @@ export function GraphView({
     });
   }, [selectedHeroId]);
 
-
-  const activeRelationships = useMemo(
-    () => [...selectedRelations.incoming, ...selectedRelations.outgoing],
-    [selectedRelations]
-  );
-  const overviewRelationships = useMemo(
-    () => selectOverviewBackbone(relationships),
-    [relationships]
-  );
+  const overviewRelationships = useMemo(() => selectOverviewBackbone(relationships), [relationships]);
   const hoverRelationships = useMemo(
     () =>
-      hoveredHeroId && !selectedHeroId
-        ? selectHoverRelationships(hoveredHeroId, relationships)
-        : [],
+      hoveredHeroId && !selectedHeroId ? selectHoverRelationships(hoveredHeroId, relationships) : [],
     [hoveredHeroId, relationships, selectedHeroId]
   );
   const visibleRelationships = useMemo(
-    () =>
-      mergeVisibleRelationships(
-        overviewRelationships,
-        activeRelationships,
-        hoverRelationships
-      ),
-    [
-      activeRelationships,
-      hoverRelationships,
-      overviewRelationships
-    ]
+    () => mergeVisibleRelationships(overviewRelationships, activeRelationships, hoverRelationships),
+    [activeRelationships, hoverRelationships, overviewRelationships]
   );
-  const activeIds = new Set(activeRelationships.flatMap((relationship) => [
-    relationship.sourceHeroId,
-    relationship.targetHeroId
-  ]));
+  const activeIds = new Set(
+    activeRelationships.flatMap((relationship) => [relationship.sourceHeroId, relationship.targetHeroId])
+  );
   const activeRelationshipIds = new Set(activeRelationships.map((relationship) => relationship.id));
   const cameraScale = camera.zoom * camera.focusScale;
-  const cameraTransform =
-    `translate(${WIDTH / 2 + camera.panX} ${HEIGHT / 2 + camera.panY}) scale(${cameraScale}) translate(${-camera.anchorX} ${-camera.anchorY})`;
+  const cameraTransform = `translate(${WIDTH / 2 + camera.panX} ${HEIGHT / 2 + camera.panY}) scale(${cameraScale}) translate(${-camera.anchorX} ${-camera.anchorY})`;
   const projectGraphPoint = (x: number, y: number) => ({
     x: WIDTH / 2 + camera.panX + cameraScale * (x - camera.anchorX),
     y: HEIGHT / 2 + camera.panY + cameraScale * (y - camera.anchorY)
   });
 
-  const heroLabelBounds = useMemo(() => {
-    const graphXForViewBoxX = (viewBoxX: number) =>
-      camera.anchorX +
-      (viewBoxX - WIDTH / 2 - camera.panX) / cameraScale;
-    const graphYForViewBoxY = (viewBoxY: number) =>
-      camera.anchorY +
-      (viewBoxY - HEIGHT / 2 - camera.panY) / cameraScale;
-
-    let minViewBoxX = 0;
-
-    if (selectedHeroId && !isCompactViewport) {
-      const outerScale = Math.min(
-        svgViewport.width / WIDTH,
-        svgViewport.height / HEIGHT
-      );
-
-      if (Number.isFinite(outerScale) && outerScale > 0) {
-        const outerOffsetX = (svgViewport.width - WIDTH * outerScale) / 2;
-        const cardWidth = svgViewport.width <= 820 ? 300 : 332;
-        const safeStageX = 16 + cardWidth + 12;
-        minViewBoxX = Math.max(
-          0,
-          (safeStageX - outerOffsetX) / outerScale
+  const hoverRelationshipIds = new Set(hoverRelationships.map((r) => r.id));
+  const { projected, routes, heroLabelPlacements, edgeLabelPlacements, labelWidthFor } =
+    camera === target &&
+    framed.geometry &&
+    (!hoveredHeroId || activeIds.has(hoveredHeroId) || selectedHeroId === hoveredHeroId)
+      ? framed.geometry
+      : graphGeometry(
+          heroes,
+          activeRelationships,
+          selectedHero,
+          hoveredHeroId,
+          cameraScale,
+          frame,
+          projectGraphPoint
         );
-      }
-    }
+  const screenLayer = `translate(${camera.anchorX} ${camera.anchorY}) scale(${1 / cameraScale}) translate(${-WIDTH / 2 - camera.panX} ${-HEIGHT / 2 - camera.panY})`;
 
-    return {
-      minX: graphXForViewBoxX(minViewBoxX),
-      maxX: graphXForViewBoxX(WIDTH),
-      minY: graphYForViewBoxY(0),
-      maxY: graphYForViewBoxY(HEIGHT)
+  const touches = useRef(new Map<number, { x: number; y: number }>());
+  const suppressClick = useRef(false);
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    // Chromium can suppress the next tap after a fast drag. Claim only
+    // moves already handled by our camera, leaving ordinary taps native.
+    const claimGesture = (event: TouchEvent) => {
+      if (suppressClick.current && event.cancelable) event.preventDefault();
     };
-  }, [
-    camera.anchorX,
-    camera.anchorY,
-    camera.panX,
-    camera.panY,
-    cameraScale,
-    isCompactViewport,
-    selectedHeroId,
-    svgViewport.height,
-    svgViewport.width
-  ]);
-
-  const hoverRelationshipIds = new Set(
-    hoverRelationships.map((relationship) => relationship.id)
-  );
-
-  const radiusFor = (heroId: string) => {
-    if (heroId === selectedHeroId || activeIds.has(heroId)) return 14;
-    if (heroId === hoveredHeroId) return 18;
-    return 14;
-  };
-
-  const edgeGeometry = (source: Hero, target: Hero) => {
-    const dx = target.x - source.x;
-    const dy = target.y - source.y;
-    const length = Math.hypot(dx, dy) || 1;
-    const ux = dx / length;
-    const uy = dy / length;
-    const sourcePadding = radiusFor(source.id) + 4;
-    const targetPadding = radiusFor(target.id) + 7;
-
-    return {
-      x1: source.x + ux * sourcePadding,
-      y1: source.y + uy * sourcePadding,
-      x2: target.x - ux * targetPadding,
-      y2: target.y - uy * targetPadding
-    };
-  };
-
-  const labelWidthFor = (hero: Hero) =>
-    Math.max(42, hero.name.length * 6.7 + 14);
-
-  const labelHeroes = heroes
-    .filter(
-      (hero) =>
-        hero.id === selectedHeroId ||
-        activeIds.has(hero.id) ||
-        hero.id === hoveredHeroId
-    )
-    .sort((left, right) => {
-      const priority = (hero: Hero) =>
-        hero.id === selectedHeroId ? 0 : activeIds.has(hero.id) ? 1 : 2;
-      return priority(left) - priority(right) || left.id.localeCompare(right.id);
-    });
-
-  const activeEdgeRoutes = new Map(
-    activeRelationships.flatMap((relationship) => {
-      const source = byId.get(relationship.sourceHeroId);
-      const target = byId.get(relationship.targetHeroId);
-      if (!source || !target) return [];
-
-      const geometry = edgeGeometry(source, target);
-      const obstacles = [...activeIds].flatMap((heroId) => {
-        if (
-          heroId === relationship.sourceHeroId ||
-          heroId === relationship.targetHeroId
-        ) {
-          return [];
-        }
-
-        const hero = byId.get(heroId);
-        return hero
-          ? [{
-              id: hero.id,
-              x: hero.x,
-              y: hero.y,
-              radius: radiusFor(hero.id) + 4
-            }]
-          : [];
-      });
-
-      return [[
-        relationship.id,
-        routeEdgeAroundObstacles(
-          { x: geometry.x1, y: geometry.y1 },
-          { x: geometry.x2, y: geometry.y2 },
-          obstacles
-        )
-      ] as const];
-    })
-  );
-
-  const activeEdgeSegments = activeRelationships.flatMap((relationship) => {
-    const route = activeEdgeRoutes.get(relationship.id);
-    return route ? routeSegments(route) : [];
-  });
-
-  const heroLabelPlacements = layoutHeroLabels(
-    labelHeroes.map((hero) => {
-      let preferredAngle =
-        hero.x > WIDTH - 170 ? Math.PI : 0;
-
-      if (hero.id === selectedHeroId) {
-        preferredAngle = largestAngularGap(hero, relatedHeroes).angle;
-      } else if (selectedHero && activeIds.has(hero.id)) {
-        preferredAngle = Math.atan2(
-          hero.y - selectedHero.y,
-          hero.x - selectedHero.x
-        );
-      }
-
-      return {
-        id: hero.id,
-        x: hero.x,
-        y: hero.y,
-        radius: radiusFor(hero.id),
-        width: labelWidthFor(hero),
-        height: 20,
-        preferredAngle
-      };
-    }),
-    activeEdgeSegments,
-    [...activeIds].flatMap((heroId) => {
-      const hero = byId.get(heroId);
-      return hero
-        ? [{
-            id: hero.id,
-            x: hero.x,
-            y: hero.y,
-            radius: radiusFor(hero.id) + 3
-          }]
-        : [];
-    }),
-    heroLabelBounds
-  );
-
-  const heroLabelObstacles = labelHeroes.flatMap((hero) => {
-    const placement = heroLabelPlacements.get(hero.id);
-    if (!placement) return [];
-
-    const point = projectGraphPoint(placement.x, placement.y);
-    return [{
-      x: point.x,
-      y: point.y,
-      width: labelWidthFor(hero) * cameraScale,
-      height: 20 * cameraScale
-    }];
-  });
-
-  const portraitRectObstacles = heroes.map((hero) => {
-    const point = projectGraphPoint(hero.x, hero.y);
-    const diameter =
-      (radiusFor(hero.id) * 2 + (activeIds.has(hero.id) ? 8 : 2)) *
-      cameraScale;
-
-    return {
-      x: point.x,
-      y: point.y,
-      width: diameter,
-      height: diameter
-    };
-  });
-
-  const edgeLabelPlacements = layoutSourceAnchoredEdgeLabels(
-    activeRelationships.flatMap((relationship) => {
-      const source = byId.get(relationship.sourceHeroId);
-      const target = byId.get(relationship.targetHeroId);
-      if (!source || !target) return [];
-
-      const route = activeEdgeRoutes.get(relationship.id);
-      const routePath = route ? routeSegments(route) : [];
-      if (!routePath.length) return [];
-
-      const projectedPath = routePath.map((segment) => {
-        const start = projectGraphPoint(segment.x1, segment.y1);
-        const end = projectGraphPoint(segment.x2, segment.y2);
-        return {
-          x1: start.x,
-          y1: start.y,
-          x2: end.x,
-          y2: end.y
-        };
-      });
-      const sourcePoint = projectGraphPoint(source.x, source.y);
-
-      return [{
-        id: relationship.id,
-        segment: projectedPath[0],
-        segments: projectedPath,
-        preferredT: relationship.sourceHeroId === selectedHeroId ? 0.46 : 0.34,
-        source: {
-          x: sourcePoint.x,
-          y: sourcePoint.y,
-          radius: (radiusFor(source.id) + 7) * cameraScale
-        }
-      }];
-    }),
-    heroes.map((hero) => {
-      const point = projectGraphPoint(hero.x, hero.y);
-      return {
-        x: point.x,
-        y: point.y,
-        radius:
-          (radiusFor(hero.id) + (activeIds.has(hero.id) ? 7 : 2)) *
-          cameraScale
-      };
-    }),
-    [...heroLabelObstacles, ...portraitRectObstacles],
-    {
-      sizeScale: isCompactViewport ? 0.8 : 1,
-      bounds: edgeLabelBounds
-    }
-  );
+    svg.addEventListener("touchmove", claimGesture, { passive: false });
+    return () => svg.removeEventListener("touchmove", claimGesture);
+  }, []);
 
   const handlePointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (event.button !== 0) return;
     const target = event.target;
-    if (target instanceof Element && target.closest(".hero-node")) return;
+    suppressClick.current = false;
+    if (event.pointerType === "touch") {
+      const pointers = touches.current;
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (pointers.size >= 2) {
+        suppressClick.current = true;
+        cancelCameraAnimation();
+        dragRef.current = null;
+        for (const id of pointers.keys()) event.currentTarget.setPointerCapture(id);
+        return;
+      }
+    }
+    const onHero = target instanceof Element && target.closest(".hero-node");
+    if (onHero && event.pointerType !== "touch") return;
 
     cancelCameraAnimation();
     dragRef.current = {
@@ -677,20 +354,44 @@ export function GraphView({
       lastY: event.clientY,
       moved: false
     };
-    event.currentTarget.setPointerCapture(event.pointerId);
+    if (!onHero) event.currentTarget.setPointerCapture(event.pointerId);
   };
 
   const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const pointers = touches.current;
+    const previousPoint = pointers.get(event.pointerId);
+    if (previousPoint) {
+      const next = { x: event.clientX, y: event.clientY };
+      pointers.set(event.pointerId, next);
+      const other = [...pointers.values()].find((p) => p !== next);
+      if (other) {
+        const rect = event.currentTarget.getBoundingClientRect();
+        const x = (previousPoint.x + other.x) / 2 - rect.left - WIDTH / 2;
+        const y = (previousPoint.y + other.y) / 2 - rect.top - HEIGHT / 2;
+        const factor =
+          Math.hypot(next.x - other.x, next.y - other.y) /
+          Math.max(1, Math.hypot(previousPoint.x - other.x, previousPoint.y - other.y));
+        setCamera((current) => {
+          const zoom = clamp(current.zoom * factor, MIN_ZOOM, MAX_ZOOM);
+          return {
+            ...current,
+            zoom,
+            panX: x + (next.x - previousPoint.x) / 2 - ((x - current.panX) * zoom) / current.zoom,
+            panY: y + (next.y - previousPoint.y) / 2 - ((y - current.panY) * zoom) / current.zoom
+          };
+        });
+        return;
+      }
+    }
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
 
-    const totalDistance = Math.hypot(
-      event.clientX - drag.startX,
-      event.clientY - drag.startY
-    );
+    const totalDistance = Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY);
 
     if (!drag.moved && totalDistance >= DRAG_THRESHOLD) {
       drag.moved = true;
+      suppressClick.current = true;
+      event.currentTarget.setPointerCapture(event.pointerId);
       setIsPanning(true);
     }
 
@@ -712,10 +413,17 @@ export function GraphView({
   };
 
   const finishPointer = (event: ReactPointerEvent<SVGSVGElement>, cancelled = false) => {
+    touches.current.delete(event.pointerId);
+    if (!touches.current.size) setIsPanning(false);
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
 
-    if (!cancelled && !drag.moved && selectedHeroId) {
+    if (
+      !cancelled &&
+      !drag.moved &&
+      selectedHeroId &&
+      !(event.target instanceof Element && event.target.closest(".hero-node"))
+    ) {
       onClearSelection();
     }
 
@@ -739,11 +447,7 @@ export function GraphView({
     point.y = event.clientY;
     const cursor = point.matrixTransform(ctm.inverse());
     const current = cameraRef.current;
-    const nextZoom = clamp(
-      current.zoom * Math.exp(-event.deltaY * 0.0012),
-      MIN_ZOOM,
-      MAX_ZOOM
-    );
+    const nextZoom = clamp(current.zoom * Math.exp(-event.deltaY * 0.0012), MIN_ZOOM, MAX_ZOOM);
     if (Math.abs(nextZoom - current.zoom) < 0.0001) return;
 
     const ratio = nextZoom / current.zoom;
@@ -761,294 +465,334 @@ export function GraphView({
   return (
     <>
       <p id="graph-keyboard-instructions" className="sr-only">
-        Use Tab to enter the graph. Use the arrow keys to move between nearby heroes, Enter or Space to select a hero, and Escape to leave the current focus or matchup.
+        Use Tab to enter the graph. Use the arrow keys to move between nearby heroes, Enter or Space to
+        select a hero, and Escape to leave the current focus or matchup.
       </p>
       <svg
-      ref={svgRef}
-      className={isPanning ? "graph graph-panning" : "graph"}
-      viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-      preserveAspectRatio={isCompactViewport ? "xMidYMid slice" : "xMidYMid meet"}
-      role="group"
-      aria-roledescription="interactive graph"
-      aria-label="Dota 2 hero counter relationships"
-      aria-describedby="graph-keyboard-instructions"
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={(event) => finishPointer(event)}
-      onPointerCancel={(event) => finishPointer(event, true)}
-      onWheel={handleWheel}
-    >
-      <defs>
-        <marker id="arrow-incoming" viewBox="0 0 6 6" refX="5.3" refY="3" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
-          <path d="M0 0 6 3 0 6Z" className="marker-incoming" />
-        </marker>
-        <marker id="arrow-outgoing" viewBox="0 0 6 6" refX="5.3" refY="3" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
-          <path d="M0 0 6 3 0 6Z" className="marker-outgoing" />
-        </marker>
+        ref={svgRef}
+        className={isPanning ? "graph graph-panning" : "graph"}
+        viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+        preserveAspectRatio={isCompactViewport ? "xMidYMid slice" : "xMidYMid meet"}
+        role="group"
+        aria-roledescription="interactive graph"
+        aria-label="Dota 2 hero counter relationships"
+        aria-describedby="graph-keyboard-instructions"
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={(event) => finishPointer(event)}
+        onPointerCancel={(event) => finishPointer(event, true)}
+        onWheel={handleWheel}
+      >
+        <defs>
+          <marker
+            id="arrow-incoming"
+            viewBox="0 0 6 6"
+            refX="6"
+            refY="3"
+            markerUnits="userSpaceOnUse"
+            markerWidth={HEAD * Math.min(1, cameraScale)}
+            markerHeight={HEAD * Math.min(1, cameraScale)}
+            orient="auto-start-reverse"
+          >
+            <path d="M0 0 6 3 0 6Z" className="marker-incoming" />
+          </marker>
+          <marker
+            id="arrow-outgoing"
+            viewBox="0 0 6 6"
+            refX="6"
+            refY="3"
+            markerUnits="userSpaceOnUse"
+            markerWidth={HEAD * Math.min(1, cameraScale)}
+            markerHeight={HEAD * Math.min(1, cameraScale)}
+            orient="auto-start-reverse"
+          >
+            <path d="M0 0 6 3 0 6Z" className="marker-outgoing" />
+          </marker>
 
-        {portraitAsset.status === "ready" && (
-          <>
-            <image
-              id="hero-atlas-image"
-              href={portraitAsset.url}
-              width={HERO_ATLAS_WIDTH}
-              height={HERO_ATLAS_HEIGHT}
-            />
-            {heroes.map((hero) => {
-              const sprite = getHeroSpriteCell(hero.spriteIndex);
+          {portraitAsset.status === "ready" && (
+            <>
+              <image
+                id="hero-atlas-image"
+                href={portraitAsset.url}
+                width={HERO_ATLAS_WIDTH}
+                height={HERO_ATLAS_HEIGHT}
+              />
+              {heroes.map((hero) => {
+                const sprite = getHeroSpriteCell(hero.spriteIndex);
 
-              return (
-                <pattern
-                  id={`hero-portrait-${hero.spriteIndex}`}
-                  key={`hero-portrait-${hero.id}`}
-                  width="1"
-                  height="1"
-                  viewBox={`${sprite.x} ${sprite.y} ${HERO_ATLAS_CELL_SIZE} ${HERO_ATLAS_CELL_SIZE}`}
-                  preserveAspectRatio="xMidYMid slice"
-                >
-                  <use href="#hero-atlas-image" />
-                </pattern>
+                return (
+                  <pattern
+                    id={`hero-portrait-${hero.spriteIndex}`}
+                    key={`hero-portrait-${hero.id}`}
+                    width="1"
+                    height="1"
+                    viewBox={`${sprite.x} ${sprite.y} ${HERO_ATLAS_CELL_SIZE} ${HERO_ATLAS_CELL_SIZE}`}
+                    preserveAspectRatio="xMidYMid slice"
+                  >
+                    <use href="#hero-atlas-image" />
+                  </pattern>
+                );
+              })}
+            </>
+          )}
+        </defs>
+
+        <g className="graph-camera" transform={cameraTransform}>
+          <g className="edges" transform={screenLayer}>
+            {visibleRelationships.map((relationship) => {
+              const source = byId.get(relationship.sourceHeroId);
+              const target = byId.get(relationship.targetHeroId);
+              if (!source || !target) return null;
+
+              const isActive = activeRelationshipIds.has(relationship.id);
+              const isHover = hoverRelationshipIds.has(relationship.id);
+              const isIncoming = selectedHeroId === relationship.targetHeroId && isActive;
+              const isOutgoing = selectedHeroId === relationship.sourceHeroId && isActive;
+              const isMatchup = Boolean(
+                matchupHeroId &&
+                isActive &&
+                (relationship.sourceHeroId === matchupHeroId ||
+                  relationship.targetHeroId === matchupHeroId)
               );
-            })}
-          </>
-        )}
-      </defs>
+              const edgeClass = [
+                "edge",
+                isActive ? "edge-active" : "",
+                isIncoming ? "edge-incoming" : "",
+                isOutgoing ? "edge-outgoing" : "",
+                isHover && !selectedHeroId ? "edge-hover" : "",
+                matchupHeroId && isActive && !isMatchup ? "edge-deemphasized" : "",
+                isMatchup ? "edge-matchup" : ""
+              ]
+                .filter(Boolean)
+                .join(" ");
+              const a = projected.get(source.id)!;
+              const b = projected.get(target.id)!;
+              const route = isActive ? routes.get(relationship.id) : undefined;
+              const markerEnd = isIncoming
+                ? "url(#arrow-incoming)"
+                : isOutgoing
+                  ? "url(#arrow-outgoing)"
+                  : undefined;
 
-      <g className="graph-camera" transform={cameraTransform}>
-        <g className="edges">
-          {visibleRelationships.map((relationship) => {
-            const source = byId.get(relationship.sourceHeroId);
-            const target = byId.get(relationship.targetHeroId);
-            if (!source || !target) return null;
+              if (route) {
+                return (
+                  <polyline
+                    key={relationship.id}
+                    className={edgeClass}
+                    points={route.points.map((point) => `${point.x},${point.y}`).join(" ")}
+                    fill="none"
+                    markerEnd={markerEnd}
+                    data-source-hero={relationship.sourceHeroId}
+                    data-target-hero={relationship.targetHeroId}
+                    data-route-detoured={String(route.detoured)}
+                  />
+                );
+              }
 
-            const isActive = activeRelationshipIds.has(relationship.id);
-            const isHover = hoverRelationshipIds.has(relationship.id);
-            const isIncoming = selectedHeroId === relationship.targetHeroId && isActive;
-            const isOutgoing = selectedHeroId === relationship.sourceHeroId && isActive;
-            const isMatchup = Boolean(
-              matchupHeroId &&
-              isActive &&
-              (relationship.sourceHeroId === matchupHeroId || relationship.targetHeroId === matchupHeroId)
-            );
-            const edgeClass = [
-              "edge",
-              isActive ? "edge-active" : "",
-              isIncoming ? "edge-incoming" : "",
-              isOutgoing ? "edge-outgoing" : "",
-              isHover && !selectedHeroId ? "edge-hover" : "",
-              matchupHeroId && isActive && !isMatchup ? "edge-deemphasized" : "",
-              isMatchup ? "edge-matchup" : ""
-            ].filter(Boolean).join(" ");
-            const geometry = edgeGeometry(source, target);
-            const route = isActive
-              ? activeEdgeRoutes.get(relationship.id)
-              : undefined;
-            const markerEnd = isIncoming
-              ? "url(#arrow-incoming)"
-              : isOutgoing
-                ? "url(#arrow-outgoing)"
-                : undefined;
-
-            if (route?.detoured) {
               return (
-                <polyline
+                <line
                   key={relationship.id}
                   className={edgeClass}
-                  points={route.points.map((point) => `${point.x},${point.y}`).join(" ")}
-                  fill="none"
+                  x1={a.x}
+                  y1={a.y}
+                  x2={b.x}
+                  y2={b.y}
                   markerEnd={markerEnd}
                   data-source-hero={relationship.sourceHeroId}
                   data-target-hero={relationship.targetHeroId}
-                  data-route-detoured="true"
+                  data-route-detoured="false"
                 />
               );
-            }
+            })}
+          </g>
 
-            return (
-              <line
-                key={relationship.id}
-                className={edgeClass}
-                x1={geometry.x1}
-                y1={geometry.y1}
-                x2={geometry.x2}
-                y2={geometry.y2}
-                markerEnd={markerEnd}
-                data-source-hero={relationship.sourceHeroId}
-                data-target-hero={relationship.targetHeroId}
-                data-route-detoured="false"
-              />
-            );
-          })}
-        </g>
+          <g className="nodes">
+            {heroes.map((hero) => {
+              const isSelected = hero.id === selectedHeroId;
+              const isActive = activeIds.has(hero.id) && !isSelected;
+              const isHovered = hero.id === hoveredHeroId;
+              const isMatchup = hero.id === matchupHeroId;
+              const shouldDim = Boolean(selectedHeroId && !isSelected && !isActive);
+              const node = projected.get(hero.id)!;
+              const radius = node.r / cameraScale;
+              const nodeClass = [
+                "hero-node",
+                isSelected ? "hero-selected" : "",
+                isActive ? "hero-active" : "",
+                isHovered ? "hero-hovered" : "",
+                isMatchup ? "hero-matchup" : "",
+                shouldDim ? "hero-dimmed" : ""
+              ]
+                .filter(Boolean)
+                .join(" ");
 
-        <g className="nodes">
-          {heroes.map((hero) => {
-            const isSelected = hero.id === selectedHeroId;
-            const isActive = activeIds.has(hero.id) && !isSelected;
-            const isHovered = hero.id === hoveredHeroId;
-            const isMatchup = hero.id === matchupHeroId;
-            const shouldDim = Boolean(selectedHeroId && !isSelected && !isActive);
-            const size = isSelected || isActive ? 28 : isHovered ? 36 : 28;
-            const radius = size / 2;
-            const nodeClass = [
-              "hero-node",
-              isSelected ? "hero-selected" : "",
-              isActive ? "hero-active" : "",
-              isHovered ? "hero-hovered" : "",
-              isMatchup ? "hero-matchup" : "",
-              shouldDim ? "hero-dimmed" : ""
-            ].filter(Boolean).join(" ");
+              const activeRelationship = activeRelationships.find(
+                (relationship) =>
+                  relationship.sourceHeroId === hero.id || relationship.targetHeroId === hero.id
+              );
+              const source = activeRelationship ? byId.get(activeRelationship.sourceHeroId) : undefined;
+              const target = activeRelationship ? byId.get(activeRelationship.targetHeroId) : undefined;
+              const accessibleLabel = isSelected
+                ? `${hero.name}, selected hero`
+                : activeRelationship && source && target
+                  ? `${hero.name}. ${source.name} counters ${target.name}; ${source.name} win rate ${formatPercent(activeRelationship.sourceWinRate)}`
+                  : `Select ${hero.name}`;
 
-            const activeRelationship = activeRelationships.find(
-              (relationship) =>
-                relationship.sourceHeroId === hero.id || relationship.targetHeroId === hero.id
-            );
-            const source = activeRelationship ? byId.get(activeRelationship.sourceHeroId) : undefined;
-            const target = activeRelationship ? byId.get(activeRelationship.targetHeroId) : undefined;
-            const accessibleLabel = isSelected
-              ? `${hero.name}, selected hero`
-              : activeRelationship && source && target
-                ? `${hero.name}. ${source.name} counters ${target.name}; ${source.name} win rate ${formatPercent(activeRelationship.sourceWinRate)}`
-                : `Select ${hero.name}`;
+              const activate = () => {
+                if (selectedHeroId && isActive && !isSelected) onSelectMatchup(hero.id);
+                else onSelectHero(hero.id);
+              };
 
-            const activate = () => {
-              if (selectedHeroId && isActive && !isSelected) onSelectMatchup(hero.id);
-              else onSelectHero(hero.id);
-            };
+              const moveKeyboardFocus = (direction: GraphNavigationDirection) => {
+                const next = findHeroInDirection(hero.id, direction, heroes);
+                if (!next) return;
 
-            const moveKeyboardFocus = (direction: GraphNavigationDirection) => {
-              const next = findHeroInDirection(hero.id, direction, heroes);
-              if (!next) return;
+                setKeyboardHeroId(next.id);
+                onHoverHero(next.id);
 
-              setKeyboardHeroId(next.id);
-              onHoverHero(next.id);
+                const point = projected.get(next.id)!;
+                if (
+                  (isCompactViewport && !selectedHeroId) ||
+                  point.x < frame.left + 30 ||
+                  point.y < frame.top + 30 ||
+                  point.x > frame.right - 30 ||
+                  point.y > frame.bottom - 30
+                ) {
+                  cancelCameraAnimation();
+                  setCamera((current) => ({
+                    ...current,
+                    anchorX: next.x,
+                    anchorY: next.y,
+                    panX: (frame.left + frame.right - WIDTH) / 2,
+                    panY: (frame.top + frame.bottom - HEIGHT) / 2
+                  }));
+                }
 
-              if (isCompactViewport && !selectedHeroId) {
-                cancelCameraAnimation();
-                setCamera((current) => ({
-                  ...current,
-                  anchorX: next.x,
-                  anchorY: next.y,
-                  panX: 0,
-                  panY: 0
-                }));
-              }
+                window.requestAnimationFrame(() => {
+                  document.getElementById(`graph-hero-${next.id}`)?.focus({ preventScroll: true });
+                });
+              };
 
-              window.requestAnimationFrame(() => {
-                document.getElementById(`graph-hero-${next.id}`)?.focus({ preventScroll: true });
-              });
-            };
+              return (
+                <g
+                  key={hero.id}
+                  id={`graph-hero-${hero.id}`}
+                  className={nodeClass}
+                  transform={`translate(${hero.x} ${hero.y})`}
+                  role="button"
+                  tabIndex={hero.id === keyboardHeroId ? 0 : -1}
+                  aria-label={accessibleLabel}
+                  aria-pressed={isSelected}
+                  onMouseEnter={() => onHoverHero(hero.id)}
+                  onMouseLeave={() => onHoverHero(null)}
+                  onFocus={() => {
+                    setKeyboardHeroId(hero.id);
+                    onHoverHero(hero.id);
+                  }}
+                  onBlur={() => onHoverHero(null)}
+                  onClick={() => {
+                    if (!suppressClick.current) activate();
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      activate();
+                      return;
+                    }
 
-            return (
-              <g
-                key={hero.id}
-                id={`graph-hero-${hero.id}`}
-                className={nodeClass}
-                transform={`translate(${hero.x} ${hero.y})`}
-                role="button"
-                tabIndex={hero.id === keyboardHeroId ? 0 : -1}
-                aria-label={accessibleLabel}
-                aria-pressed={isSelected}
-                onMouseEnter={() => onHoverHero(hero.id)}
-                onMouseLeave={() => onHoverHero(null)}
-                onFocus={() => {
-                  setKeyboardHeroId(hero.id);
-                  onHoverHero(hero.id);
-                }}
-                onBlur={() => onHoverHero(null)}
-                onClick={activate}
-                onPointerDown={(event) => event.stopPropagation()}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    activate();
-                    return;
-                  }
-
-                  if (
-                    event.key === "ArrowUp" ||
-                    event.key === "ArrowDown" ||
-                    event.key === "ArrowLeft" ||
-                    event.key === "ArrowRight"
-                  ) {
-                    event.preventDefault();
-                    moveKeyboardFocus(event.key);
-                  }
-                }}
-              >
-                <circle className="node-hitarea" r={Math.max(24, radius + 8)} />
-                <circle className="node-ring" r={radius + (isSelected ? 4 : 2)} />
-                {portraitAsset.status === "ready" ? (
-                  <circle
-                    className="hero-portrait-node"
-                    r={radius}
-                    fill={`url(#hero-portrait-${hero.spriteIndex})`}
-                  />
-                ) : (
-                  <>
-                    <circle
-                      className={`hero-portrait-node hero-portrait-node-${portraitAsset.status}`}
-                      r={radius}
-                    />
-                    {portraitAsset.status === "failed" && (
-                      <text
-                        className="hero-node-fallback-text"
-                        textAnchor="middle"
-                        dominantBaseline="central"
-                        aria-hidden="true"
-                      >
-                        {getHeroFallbackLabel(hero.name)}
-                      </text>
-                    )}
-                  </>
-                )}
-              </g>
-            );
-          })}
-        </g>
-
-        <g className="hero-label-layer" aria-hidden="true">
-          {heroes.map((hero) => {
-            const showLabel =
-              hero.id === selectedHeroId ||
-              activeIds.has(hero.id) ||
-              hero.id === hoveredHeroId;
-
-            if (!showLabel) return null;
-
-            const labelWidth = labelWidthFor(hero);
-            const placement = heroLabelPlacements.get(hero.id);
-            if (!placement) return null;
-
-            return (
-              <g
-                key={`hero-label-${hero.id}`}
-                className="hero-label-group"
-                data-hero-label={hero.id}
-                transform={`translate(${placement.x} ${placement.y})`}
-              >
-                <rect
-                  className="hero-label-bg"
-                  x={-labelWidth / 2}
-                  y="-10"
-                  width={labelWidth}
-                  height="20"
-                  rx="3"
-                />
-                <text
-                  className="hero-label"
-                  textAnchor="middle"
-                  dominantBaseline="central"
+                    if (
+                      event.key === "ArrowUp" ||
+                      event.key === "ArrowDown" ||
+                      event.key === "ArrowLeft" ||
+                      event.key === "ArrowRight"
+                    ) {
+                      event.preventDefault();
+                      moveKeyboardFocus(event.key);
+                    }
+                  }}
                 >
-                  {hero.name}
-                </text>
-              </g>
-            );
-          })}
-        </g>
-      </g>
+                  <circle
+                    className="node-hitarea"
+                    r={Math.max(Math.min(22 / cameraScale, 32), radius + 4)}
+                  />
+                  <circle className="node-ring" r={node.ring / cameraScale} />
+                  {portraitAsset.status === "ready" ? (
+                    <circle
+                      className="hero-portrait-node"
+                      r={radius}
+                      fill={`url(#hero-portrait-${hero.spriteIndex})`}
+                    />
+                  ) : (
+                    <>
+                      <circle
+                        className={`hero-portrait-node hero-portrait-node-${portraitAsset.status}`}
+                        r={radius}
+                      />
+                      {portraitAsset.status === "failed" && (
+                        <text
+                          className="hero-node-fallback-text"
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          aria-hidden="true"
+                        >
+                          {getHeroFallbackLabel(hero.name)}
+                        </text>
+                      )}
+                    </>
+                  )}
+                </g>
+              );
+            })}
+          </g>
 
-      <g className="edge-label-layer" aria-hidden="true">
+          <g className="hero-label-layer" transform={screenLayer} aria-hidden="true">
+            {heroes.map((hero) => {
+              const showLabel =
+                hero.id === selectedHeroId || activeIds.has(hero.id) || hero.id === hoveredHeroId;
+
+              if (!showLabel) return null;
+
+              const placement = heroLabelPlacements.get(hero.id);
+              if (!placement) return null;
+              const labelWidth = placement.wrapped?.width ?? labelWidthFor(hero);
+              const labelHeight = placement.wrapped?.height ?? 20;
+
+              return (
+                <g
+                  key={`hero-label-${hero.id}`}
+                  className="hero-label-group"
+                  data-hero-label={hero.id}
+                  transform={`translate(${placement.x} ${placement.y})`}
+                >
+                  <rect
+                    className="hero-label-bg"
+                    x={-labelWidth / 2}
+                    y={-labelHeight / 2}
+                    width={labelWidth}
+                    height={labelHeight}
+                    rx="3"
+                  />
+                  <text className="hero-label" textAnchor="middle" dominantBaseline="central">
+                    {placement.wrapped ? (
+                      <>
+                        <tspan x="0" y="-7">
+                          {placement.wrapped.lines[0]}{" "}
+                        </tspan>
+                        <tspan x="0" y="7">
+                          {placement.wrapped.lines[1]}
+                        </tspan>
+                      </>
+                    ) : (
+                      hero.name
+                    )}
+                  </text>
+                </g>
+              );
+            })}
+          </g>
+        </g>
+
+        <g className="edge-label-layer" aria-hidden="true">
           {activeRelationships.map((relationship) => {
             const labelPlacement = edgeLabelPlacements.get(relationship.id);
             if (!labelPlacement) return null;
@@ -1057,7 +801,8 @@ export function GraphView({
             const isOutgoing = selectedHeroId === relationship.sourceHeroId;
             const isMatchup = Boolean(
               matchupHeroId &&
-              (relationship.sourceHeroId === matchupHeroId || relationship.targetHeroId === matchupHeroId)
+              (relationship.sourceHeroId === matchupHeroId ||
+                relationship.targetHeroId === matchupHeroId)
             );
 
             return (
@@ -1068,7 +813,9 @@ export function GraphView({
                       "edge-label-leader",
                       isIncoming ? "edge-incoming" : isOutgoing ? "edge-outgoing" : "",
                       matchupHeroId && !isMatchup ? "edge-deemphasized" : ""
-                    ].filter(Boolean).join(" ")}
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
                     x1={labelPlacement.leader.x1}
                     y1={labelPlacement.leader.y1}
                     x2={labelPlacement.leader.x2}
@@ -1080,7 +827,9 @@ export function GraphView({
                     "edge-label",
                     isIncoming ? "label-incoming" : isOutgoing ? "label-outgoing" : "",
                     matchupHeroId && !isMatchup ? "edge-label-deemphasized" : ""
-                  ].filter(Boolean).join(" ")}
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
                   transform={`translate(${labelPlacement.x} ${labelPlacement.y}) scale(${labelPlacement.scale})`}
                   data-source-hero={relationship.sourceHeroId}
                   data-target-hero={relationship.targetHeroId}
@@ -1096,7 +845,9 @@ export function GraphView({
                     height={EDGE_LABEL_HEIGHT}
                     rx={EDGE_LABEL_HEIGHT / 2}
                   />
-                  <text textAnchor="middle" dominantBaseline="central">{formatPercent(relationship.sourceWinRate)}</text>
+                  <text textAnchor="middle" dominantBaseline="central">
+                    {formatPercent(relationship.sourceWinRate)}
+                  </text>
                 </g>
               </g>
             );

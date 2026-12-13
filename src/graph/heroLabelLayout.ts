@@ -1,3 +1,4 @@
+import { intersects } from "./edgeLabelLayout";
 export interface HeroLabelSegment {
   x1: number;
   y1: number;
@@ -20,12 +21,16 @@ export interface HeroLabelInput {
   width: number;
   height: number;
   preferredAngle: number;
+  wrapped?: { width: number; height: number; lines: string[] };
 }
 
 export interface HeroLabelPlacement {
   x: number;
   y: number;
   angle: number;
+  gap: number;
+  crowded?: boolean;
+  wrapped?: HeroLabelInput["wrapped"];
 }
 
 export interface HeroLabelBounds {
@@ -43,9 +48,9 @@ interface Rect {
 }
 
 const TWO_PI = Math.PI * 2;
-const LABEL_GAP = 8;
-const EDGE_GAP = 3;
-const EXTRA_DISTANCES = [0, 18, 36, 54, 72, 90, 108, 126, 144, 162, 180];
+const LABEL_GAP = 5;
+const EDGE_GAP = 2;
+const clampAxis = (unit: number) => Math.min(1, Math.max(-1, unit * 1.6));
 
 const normalizeAngle = (angle: number) => {
   const normalized = angle % TWO_PI;
@@ -57,13 +62,7 @@ const angularDistance = (left: number, right: number) => {
   return Math.min(delta, TWO_PI - delta);
 };
 
-const rectFor = (
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  gap = 0
-): Rect => ({
+const rectFor = (x: number, y: number, width: number, height: number, gap = 0): Rect => ({
   left: x - width / 2 - gap,
   right: x + width / 2 + gap,
   top: y - height / 2 - gap,
@@ -77,159 +76,122 @@ const rectsOverlap = (left: Rect, right: Rect) =>
   left.bottom > right.top;
 
 const circleTouchesRect = (circle: HeroLabelObstacle, rect: Rect) => {
+  if (
+    circle.x < rect.left - circle.radius ||
+    circle.x > rect.right + circle.radius ||
+    circle.y < rect.top - circle.radius ||
+    circle.y > rect.bottom + circle.radius
+  )
+    return false;
   const closestX = Math.min(rect.right, Math.max(rect.left, circle.x));
   const closestY = Math.min(rect.bottom, Math.max(rect.top, circle.y));
   return Math.hypot(circle.x - closestX, circle.y - closestY) < circle.radius;
 };
 
-const pointInsideRect = (x: number, y: number, rect: Rect) =>
-  x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
-
-const cross = (
-  ax: number,
-  ay: number,
-  bx: number,
-  by: number,
-  cx: number,
-  cy: number
-) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-
-const segmentsIntersect = (
-  ax: number,
-  ay: number,
-  bx: number,
-  by: number,
-  cx: number,
-  cy: number,
-  dx: number,
-  dy: number
-) => {
-  const abC = cross(ax, ay, bx, by, cx, cy);
-  const abD = cross(ax, ay, bx, by, dx, dy);
-  const cdA = cross(cx, cy, dx, dy, ax, ay);
-  const cdB = cross(cx, cy, dx, dy, bx, by);
-  return abC * abD <= 0 && cdA * cdB <= 0;
-};
-
-const segmentIntersectsRect = (segment: HeroLabelSegment, rect: Rect) => {
-  if (
-    pointInsideRect(segment.x1, segment.y1, rect) ||
-    pointInsideRect(segment.x2, segment.y2, rect)
-  ) {
-    return true;
-  }
-
-  return (
-    segmentsIntersect(
-      segment.x1, segment.y1, segment.x2, segment.y2,
-      rect.left, rect.top, rect.right, rect.top
-    ) ||
-    segmentsIntersect(
-      segment.x1, segment.y1, segment.x2, segment.y2,
-      rect.right, rect.top, rect.right, rect.bottom
-    ) ||
-    segmentsIntersect(
-      segment.x1, segment.y1, segment.x2, segment.y2,
-      rect.right, rect.bottom, rect.left, rect.bottom
-    ) ||
-    segmentsIntersect(
-      segment.x1, segment.y1, segment.x2, segment.y2,
-      rect.left, rect.bottom, rect.left, rect.top
-    )
-  );
-};
-
 const candidateAngles = (preferredAngle: number) =>
-  Array.from({ length: 32 }, (_, index) => index * TWO_PI / 32)
-    .sort(
-      (left, right) =>
-        angularDistance(left, preferredAngle) -
-          angularDistance(right, preferredAngle) ||
-        left - right
-    );
+  Array.from({ length: 32 }, (_, index) => (index * TWO_PI) / 32).sort(
+    (left, right) =>
+      angularDistance(left, preferredAngle) - angularDistance(right, preferredAngle) || left - right
+  );
 
 const outsideBounds = (rect: Rect, bounds?: HeroLabelBounds) =>
   Boolean(
     bounds &&
-      ((bounds.minX !== undefined && rect.left < bounds.minX) ||
-        (bounds.maxX !== undefined && rect.right > bounds.maxX) ||
-        (bounds.minY !== undefined && rect.top < bounds.minY) ||
-        (bounds.maxY !== undefined && rect.bottom > bounds.maxY))
+    ((bounds.minX !== undefined && rect.left < bounds.minX) ||
+      (bounds.maxX !== undefined && rect.right > bounds.maxX) ||
+      (bounds.minY !== undefined && rect.top < bounds.minY) ||
+      (bounds.maxY !== undefined && rect.bottom > bounds.maxY))
   );
 
 export function layoutHeroLabels(
   inputs: HeroLabelInput[],
   segments: HeroLabelSegment[],
   obstacles: HeroLabelObstacle[],
-  bounds?: HeroLabelBounds
+  bounds?: HeroLabelBounds,
+  reserved: Rect[] = []
 ) {
   const placements = new Map<string, HeroLabelPlacement>();
-  const placedRects: Rect[] = [];
+  const placedRects: Rect[] = [...reserved];
 
   for (const input of inputs) {
     let best:
       | {
-          placement: HeroLabelPlacement;
+          placement: Omit<HeroLabelPlacement, "gap">;
           rect: Rect;
           score: number;
         }
       | undefined;
 
-    const halfWidth = input.width / 2;
-    const halfHeight = input.height / 2;
+    const angles = candidateAngles(input.preferredAngle);
+    for (const wrapped of [undefined, input.wrapped]) {
+      const { width, height } = wrapped ?? input;
+      const penalty = wrapped ? 6 : 0;
+      const halfWidth = width / 2;
+      const halfHeight = height / 2;
 
-    for (const angle of candidateAngles(input.preferredAngle)) {
-      const ux = Math.cos(angle);
-      const uy = Math.sin(angle);
-      const baseDistance =
-        input.radius +
-        LABEL_GAP +
-        Math.abs(ux) * halfWidth +
-        Math.abs(uy) * halfHeight;
+      const nearby = obstacles.filter(
+        (o) => Math.abs(o.x - input.x) < 250 + width && Math.abs(o.y - input.y) < 250 + height
+      );
 
-      for (const extraDistance of EXTRA_DISTANCES) {
-        const distance = baseDistance + extraDistance;
-        const x = input.x + ux * distance;
-        const y = input.y + uy * distance;
-        const rect = rectFor(x, y, input.width, input.height, EDGE_GAP);
-        if (outsideBounds(rect, bounds)) continue;
-
-        const edgeHits = segments.reduce(
-          (count, segment) =>
-            count + (segmentIntersectsRect(segment, rect) ? 1 : 0),
-          0
-        );
-        const portraitHits = obstacles.reduce(
-          (count, obstacle) =>
-            obstacle.id === input.id || !circleTouchesRect(obstacle, rect)
-              ? count
-              : count + 1,
-          0
-        );
-        const labelHits = placedRects.reduce(
-          (count, placed) => count + (rectsOverlap(placed, rect) ? 1 : 0),
-          0
-        );
-
-        const score =
-          edgeHits * 100_000 +
-          portraitHits * 100_000 +
-          labelHits * 100_000 +
-          angularDistance(angle, input.preferredAngle) * 100 +
-          extraDistance;
-
-        if (!best || score < best.score) {
-          best = {
-            placement: { x, y, angle },
-            rect,
-            score
-          };
+      for (const extraDistance of [0, 5, 11, 18, 28, 40, 56, 74, 96, 124, 152, 180]) {
+        if (best && best.score <= extraDistance) break;
+        for (const angle of angles) {
+          const ux = Math.cos(angle),
+            uy = Math.sin(angle);
+          // Follow the boundary of the portrait expanded by the label box.
+          // Slide along its straight sections before searching farther away.
+          const radius = input.radius + LABEL_GAP + extraDistance;
+          const x = input.x + ux * radius + halfWidth * clampAxis(ux);
+          const y = input.y + uy * radius + halfHeight * clampAxis(uy);
+          const rect = rectFor(x, y, width, height, EDGE_GAP);
+          if (outsideBounds(rect, bounds)) continue;
+          const score =
+            extraDistance +
+            penalty +
+            angularDistance(angle, input.preferredAngle) * (reserved.length ? 4 : 100) +
+            (placedRects.some((r) => rectsOverlap(r, rect)) ? 1e6 : 0) +
+            (nearby.some((o) => circleTouchesRect(o, rect)) ? 1e5 : 0) +
+            (segments.some((s) => intersects(rect, s)) ? 1e4 : 0);
+          if (!best || score < best.score) best = { placement: { x, y, angle, wrapped }, rect, score };
         }
       }
-    }
+      // A long name can slide along the top or bottom of a portrait.
+      // Probe these slots more finely before letting it drift to another node.
+      if (best && best.score > 28 && reserved.length) {
+        for (let dy = -56; dy <= 56; dy += 4) {
+          for (let dx = -halfWidth - 40; dx <= halfWidth + 40; dx += 4) {
+            const gap =
+              Math.hypot(Math.max(0, Math.abs(dx) - halfWidth), Math.max(0, Math.abs(dy) - halfHeight)) -
+              input.radius;
+            if (gap < 2) continue;
+            const score = gap + penalty + Math.hypot(dx, dy) * 0.12;
+            if (score >= best.score) continue;
+            const x = input.x + dx,
+              y = input.y + dy;
+            const rect = rectFor(x, y, width, height, 1.5);
+            if (
+              outsideBounds(rect, bounds) ||
+              placedRects.some((r) => rectsOverlap(r, rect)) ||
+              nearby.some((o) => circleTouchesRect(o, rect)) ||
+              segments.some((s) => intersects(rect, s))
+            )
+              continue;
+            best = { placement: { x, y, angle: Math.atan2(dy, dx), wrapped }, rect, score };
+          }
+        }
+      }
 
+      if (!input.wrapped || (best && best.score <= 28)) break;
+    }
     if (!best) continue;
-    placements.set(input.id, best.placement);
+    if (best.score >= 1e4) best.placement.crowded = true;
+    const { width, height } = best.placement.wrapped ?? input;
+    const gap =
+      Math.hypot(
+        Math.max(0, Math.abs(best.placement.x - input.x) - width / 2),
+        Math.max(0, Math.abs(best.placement.y - input.y) - height / 2)
+      ) - input.radius;
+    placements.set(input.id, { ...best.placement, gap });
     placedRects.push(best.rect);
   }
 
