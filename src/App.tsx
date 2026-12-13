@@ -157,7 +157,9 @@ function ReadyApp({ data }: { data: DatasetBundle }) {
         ? document.getElementById(returnRowId.current)
         : null;
       const selectedNode = document.getElementById(`graph-hero-${selectedHeroId}`);
-      (row ?? selectedNode)?.focus();
+      const toggle = document.querySelector<HTMLElement>(".summary-toggle");
+      const fallback = toggle?.offsetWidth ? toggle : selectedNode;
+      (row?.getClientRects().length ? row : fallback)?.focus();
       returnRowId.current = null;
     }
     pendingCardFocus.current = null;
@@ -240,6 +242,7 @@ function ReadyApp({ data }: { data: DatasetBundle }) {
         </div>
 
         <GraphView
+          notices={metadata.freshness.status === "stale" || portraitAsset.status === "failed"}
           heroes={heroes}
           relationships={visibleRelationships}
           selectedHeroId={selectedHeroId}
@@ -264,6 +267,7 @@ function ReadyApp({ data }: { data: DatasetBundle }) {
 
         {selectedHero && !matchup && (
           <HeroCard
+            key={selectedHero.id}
             hero={selectedHero}
             incoming={selectedRelations.incoming}
             outgoing={selectedRelations.outgoing}

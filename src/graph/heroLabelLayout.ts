@@ -1,3 +1,4 @@
+import { intersects } from "./edgeLabelLayout";
 export interface HeroLabelSegment {
   x1: number;
   y1: number;
@@ -43,9 +44,9 @@ interface Rect {
 }
 
 const TWO_PI = Math.PI * 2;
-const LABEL_GAP = 8;
-const EDGE_GAP = 3;
-const EXTRA_DISTANCES = [0, 18, 36, 54, 72, 90, 108, 126, 144, 162, 180];
+const LABEL_GAP = 5;
+const EDGE_GAP = 2;
+const clampAxis = (unit: number) => Math.min(1, Math.max(-1, unit * 1.6));
 
 const normalizeAngle = (angle: number) => {
   const normalized = angle % TWO_PI;
@@ -57,13 +58,7 @@ const angularDistance = (left: number, right: number) => {
   return Math.min(delta, TWO_PI - delta);
 };
 
-const rectFor = (
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  gap = 0
-): Rect => ({
+const rectFor = (x: number, y: number, width: number, height: number, gap = 0): Rect => ({
   left: x - width / 2 - gap,
   right: x + width / 2 + gap,
   top: y - height / 2 - gap,
@@ -71,100 +66,45 @@ const rectFor = (
 });
 
 const rectsOverlap = (left: Rect, right: Rect) =>
-  left.left < right.right &&
-  left.right > right.left &&
-  left.top < right.bottom &&
-  left.bottom > right.top;
+  left.left < right.right && left.right > right.left && left.top < right.bottom && left.bottom > right.top;
 
 const circleTouchesRect = (circle: HeroLabelObstacle, rect: Rect) => {
+  if (
+    circle.x < rect.left - circle.radius ||
+    circle.x > rect.right + circle.radius ||
+    circle.y < rect.top - circle.radius ||
+    circle.y > rect.bottom + circle.radius
+  )
+    return false;
   const closestX = Math.min(rect.right, Math.max(rect.left, circle.x));
   const closestY = Math.min(rect.bottom, Math.max(rect.top, circle.y));
   return Math.hypot(circle.x - closestX, circle.y - closestY) < circle.radius;
 };
 
-const pointInsideRect = (x: number, y: number, rect: Rect) =>
-  x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
-
-const cross = (
-  ax: number,
-  ay: number,
-  bx: number,
-  by: number,
-  cx: number,
-  cy: number
-) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-
-const segmentsIntersect = (
-  ax: number,
-  ay: number,
-  bx: number,
-  by: number,
-  cx: number,
-  cy: number,
-  dx: number,
-  dy: number
-) => {
-  const abC = cross(ax, ay, bx, by, cx, cy);
-  const abD = cross(ax, ay, bx, by, dx, dy);
-  const cdA = cross(cx, cy, dx, dy, ax, ay);
-  const cdB = cross(cx, cy, dx, dy, bx, by);
-  return abC * abD <= 0 && cdA * cdB <= 0;
-};
-
-const segmentIntersectsRect = (segment: HeroLabelSegment, rect: Rect) => {
-  if (
-    pointInsideRect(segment.x1, segment.y1, rect) ||
-    pointInsideRect(segment.x2, segment.y2, rect)
-  ) {
-    return true;
-  }
-
-  return (
-    segmentsIntersect(
-      segment.x1, segment.y1, segment.x2, segment.y2,
-      rect.left, rect.top, rect.right, rect.top
-    ) ||
-    segmentsIntersect(
-      segment.x1, segment.y1, segment.x2, segment.y2,
-      rect.right, rect.top, rect.right, rect.bottom
-    ) ||
-    segmentsIntersect(
-      segment.x1, segment.y1, segment.x2, segment.y2,
-      rect.right, rect.bottom, rect.left, rect.bottom
-    ) ||
-    segmentsIntersect(
-      segment.x1, segment.y1, segment.x2, segment.y2,
-      rect.left, rect.bottom, rect.left, rect.top
-    )
-  );
-};
-
 const candidateAngles = (preferredAngle: number) =>
-  Array.from({ length: 32 }, (_, index) => index * TWO_PI / 32)
-    .sort(
-      (left, right) =>
-        angularDistance(left, preferredAngle) -
-          angularDistance(right, preferredAngle) ||
-        left - right
-    );
+  Array.from({ length: 32 }, (_, index) => (index * TWO_PI) / 32).sort(
+    (left, right) =>
+      angularDistance(left, preferredAngle) - angularDistance(right, preferredAngle) || left - right
+  );
 
 const outsideBounds = (rect: Rect, bounds?: HeroLabelBounds) =>
   Boolean(
     bounds &&
-      ((bounds.minX !== undefined && rect.left < bounds.minX) ||
-        (bounds.maxX !== undefined && rect.right > bounds.maxX) ||
-        (bounds.minY !== undefined && rect.top < bounds.minY) ||
-        (bounds.maxY !== undefined && rect.bottom > bounds.maxY))
+    ((bounds.minX !== undefined && rect.left < bounds.minX) ||
+      (bounds.maxX !== undefined && rect.right > bounds.maxX) ||
+      (bounds.minY !== undefined && rect.top < bounds.minY) ||
+      (bounds.maxY !== undefined && rect.bottom > bounds.maxY))
   );
 
 export function layoutHeroLabels(
   inputs: HeroLabelInput[],
   segments: HeroLabelSegment[],
   obstacles: HeroLabelObstacle[],
-  bounds?: HeroLabelBounds
+  bounds?: HeroLabelBounds,
+  reserved: Rect[] = []
 ) {
   const placements = new Map<string, HeroLabelPlacement>();
-  const placedRects: Rect[] = [];
+  const placedRects: Rect[] = [...reserved];
 
   for (const input of inputs) {
     let best:
@@ -178,56 +118,54 @@ export function layoutHeroLabels(
     const halfWidth = input.width / 2;
     const halfHeight = input.height / 2;
 
-    for (const angle of candidateAngles(input.preferredAngle)) {
-      const ux = Math.cos(angle);
-      const uy = Math.sin(angle);
-      const baseDistance =
-        input.radius +
-        LABEL_GAP +
-        Math.abs(ux) * halfWidth +
-        Math.abs(uy) * halfHeight;
-
-      for (const extraDistance of EXTRA_DISTANCES) {
-        const distance = baseDistance + extraDistance;
-        const x = input.x + ux * distance;
-        const y = input.y + uy * distance;
+    const nearby = obstacles.filter((o) => Math.abs(o.x - input.x) < 280 && Math.abs(o.y - input.y) < 250);
+    const angles = candidateAngles(input.preferredAngle);
+    for (const extraDistance of [0, 5, 11, 18, 28, 40, 56, 74, 96, 124, 152, 180]) {
+      if (best && best.score <= extraDistance) break;
+      for (const angle of angles) {
+        const ux = Math.cos(angle),
+          uy = Math.sin(angle);
+        // Follow the boundary of the portrait expanded by the label box.
+        // Slide along its straight sections before searching farther away.
+        const radius = input.radius + LABEL_GAP + extraDistance;
+        const x = input.x + ux * radius + halfWidth * clampAxis(ux);
+        const y = input.y + uy * radius + halfHeight * clampAxis(uy);
         const rect = rectFor(x, y, input.width, input.height, EDGE_GAP);
         if (outsideBounds(rect, bounds)) continue;
-
-        const edgeHits = segments.reduce(
-          (count, segment) =>
-            count + (segmentIntersectsRect(segment, rect) ? 1 : 0),
-          0
-        );
-        const portraitHits = obstacles.reduce(
-          (count, obstacle) =>
-            obstacle.id === input.id || !circleTouchesRect(obstacle, rect)
-              ? count
-              : count + 1,
-          0
-        );
-        const labelHits = placedRects.reduce(
-          (count, placed) => count + (rectsOverlap(placed, rect) ? 1 : 0),
-          0
-        );
-
         const score =
-          edgeHits * 100_000 +
-          portraitHits * 100_000 +
-          labelHits * 100_000 +
-          angularDistance(angle, input.preferredAngle) * 100 +
-          extraDistance;
-
-        if (!best || score < best.score) {
-          best = {
-            placement: { x, y, angle },
-            rect,
-            score
-          };
+          extraDistance +
+          angularDistance(angle, input.preferredAngle) * (reserved.length ? 4 : 100) +
+          (placedRects.some((r) => rectsOverlap(r, rect)) ? 1e6 : 0) +
+          (nearby.some((o) => circleTouchesRect(o, rect)) ? 1e5 : 0) +
+          (segments.some((s) => intersects(rect, s)) ? 1e4 : 0);
+        if (!best || score < best.score) best = { placement: { x, y, angle }, rect, score };
+      }
+    }
+    // A dense fan can fill every preferred slot. Search the remaining
+    // space before accepting a collision in a physically exhausted frame.
+    if (
+      best &&
+      best.score >= 1e4 &&
+      bounds?.minX != null &&
+      bounds.maxX != null &&
+      bounds.minY != null &&
+      bounds.maxY != null
+    ) {
+      for (let y = bounds.minY + halfHeight + EDGE_GAP; y <= bounds.maxY - halfHeight - EDGE_GAP; y += 5) {
+        for (let x = bounds.minX + halfWidth + EDGE_GAP; x <= bounds.maxX - halfWidth - EDGE_GAP; x += 5) {
+          const score = Math.hypot(x - input.x, y - input.y);
+          if (score >= best.score) continue;
+          const rect = rectFor(x, y, input.width, input.height, EDGE_GAP);
+          if (
+            placedRects.some((r) => rectsOverlap(r, rect)) ||
+            obstacles.some((o) => circleTouchesRect(o, rect)) ||
+            segments.some((s) => intersects(rect, s))
+          )
+            continue;
+          best = { placement: { x, y, angle: Math.atan2(y - input.y, x - input.x) }, rect, score };
         }
       }
     }
-
     if (!best) continue;
     placements.set(input.id, best.placement);
     placedRects.push(best.rect);

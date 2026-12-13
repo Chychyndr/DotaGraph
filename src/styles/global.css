@@ -1089,3 +1089,68 @@ button:focus-visible, input:focus-visible, [role="button"]:focus-visible {
     animation-iteration-count: 1 !important;
   }
 }
+
+.summary-toggle { display: none; }
+
+.graph-stage {
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+.edge-active {
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+}
+
+.edge-label text, .hero-label {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px), (max-width: 900px) and (orientation: portrait) {
+  .context-card {
+    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
+    bottom: max(8px, env(safe-area-inset-bottom));
+    width: auto;
+    max-height: min(48%, 360px);
+    padding: 8px 12px;
+    overscroll-behavior: contain;
+  }
+
+  .card-hero { padding-bottom: 0; }
+  .card-hero .hero-portrait { width: 36px; height: 36px; }
+  .summary-toggle {
+    display: block;
+    width: 100%;
+    min-height: 36px;
+    background: transparent;
+    border: 0;
+    color: var(--secondary);
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .summary-toggle[aria-expanded="false"] + #counter-lists { display: none; }
+}
+
+/* Reserve the card's measured footprint on constrained screens. The SVG
+   owns the rest, so a remote endpoint cannot peek out behind the panel. */
+@media (max-width: 1199px) {
+  .graph-stage:has(.context-card) {
+    display: flex;
+    flex-direction: row-reverse;
+    align-items: flex-end;
+  }
+  .graph-stage:has(.context-card) .graph { flex: 1; min-width: 0; }
+  .context-card {
+    position: static;
+    flex: none;
+    margin: 0 6px 16px 16px;
+  }
+}
+@media (max-width: 640px), (max-width: 900px) and (orientation: portrait) {
+  .graph-stage:has(.context-card) {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .context-card { margin: 4px 8px 8px; }
+}

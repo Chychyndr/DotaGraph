@@ -188,6 +188,8 @@ test("capture mobile Focus and Matchup states", async ({ page }) => {
   await expect(page.getByLabel("Viper counter summary")).toBeVisible();
   await page.screenshot({ path: `${output}/mobile-focus-viper.png`, fullPage: true });
 
+  await page.getByRole("button", { name: "Show matchups" }).click();
+  await page.screenshot({path: `${output}/mobile-focus-expanded.png`});
   const firstRelationship = page.locator(".relation-row").first();
   await expect(firstRelationship).toBeVisible();
   await firstRelationship.click();

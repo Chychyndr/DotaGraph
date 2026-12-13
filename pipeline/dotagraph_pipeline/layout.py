@@ -413,3 +413,69 @@ def layout_metrics(
         "weightedMeanDistance": round(sum(weighted_distances) / len(weighted_distances), 2),
         **spacing_metrics,
     }
+
+
+def focus_edges(ranked: Iterable[tuple[str, str]], limit: int) -> list[WeightedEdge]:
+    """Count a pair twice when it appears in both endpoints' Focus lists."""
+    outgoing: dict[str, int] = {}
+    incoming: dict[str, int] = {}
+    edges = []
+    for source, target in ranked:
+        outgoing[source] = outgoing.get(source, 0) + 1
+        incoming[target] = incoming.get(target, 0) + 1
+        uses = int(outgoing[source] <= limit) + int(incoming[target] <= limit)
+        if uses:
+            edges.append(WeightedEdge(source, target, uses / 2))
+    return edges
+
+
+def refine_positions(
+    seed: dict[str, tuple[float, float]], edges: list[WeightedEdge]
+) -> dict[str, tuple[float, float]]:
+    """Spread dense patches, then exchange slots to shorten visible links."""
+    ids = sorted(seed)
+    slots = [list(seed[key]) for key in ids]
+    # Scale the floor with roster density. Keep the existing outer margins.
+    floor = min(74.0, math.sqrt(710_000 / max(1, len(ids))))
+    for _ in range(120):
+        moved = False
+        for i, a in enumerate(slots):
+            for b in slots[i + 1:]:
+                dx, dy = b[0] - a[0], b[1] - a[1]
+                distance = math.hypot(dx, dy)
+                if distance >= floor or not distance:
+                    continue
+                moved = True
+                push = (floor + 0.05 - distance) / (2 * distance)
+                for k, extent, delta in ((0, 1200, dx), (1, 760, dy)):
+                    a[k] = _clamp(a[k] - delta * push, 24, extent - 24)
+                    b[k] = _clamp(b[k] + delta * push, 24, extent - 24)
+        if not moved:
+            break
+    _compact_sparse_gaps(slots, 95.98)
+    points = {key: (round(x, 2), round(y, 2)) for key, (x, y) in zip(ids, slots, strict=True)}
+    adjacent: dict[str, list[tuple[str, float]]] = {key: [] for key in ids}
+    for edge in edges:
+        adjacent[edge.source].append((edge.target, edge.weight))
+        adjacent[edge.target].append((edge.source, edge.weight))
+
+    def cost(key: str, other: str, slot: tuple[float, float]) -> float:
+        # The mutual edge keeps its length when the two endpoints trade places.
+        return sum(
+            weight * (d + d * d / 500)
+            for neighbor, weight in adjacent[key] if neighbor != other
+            for d in [math.dist(slot, points[neighbor])]
+        )
+
+    connected = [key for key in ids if adjacent[key]]
+    for _ in range(16):
+        moved = False
+        for i, a in enumerate(connected):
+            for b in connected[i + 1:]:
+                p, q = points[a], points[b]
+                if cost(a, b, q) + cost(b, a, p) + 0.1 < cost(a, b, p) + cost(b, a, q):
+                    points[a], points[b] = q, p
+                    moved = True
+        if not moved:
+            break
+    return points
