@@ -114,8 +114,10 @@ export function GraphView({
       let best:
         { score: number; geometry: ReturnType<typeof graphGeometry>; target: CameraState } | undefined;
       const floor = focusFloor(selectedHero, relatedHeroes, heroes);
-      for (const minimum of [floor, 0.9, 1, 1.12, 1.28, 1.45, 1.65, 1.9]) {
-        if (minimum < floor || (best && minimum <= best.target.focusScale)) continue;
+      for (const minimum of [floor, 0.85, 0.9, 1, 1.12, 1.28, 1.45, 1.65, 1.9]) {
+        // A distant name can outweigh every visible neighbor. In that case
+        // sample intermediate scales before falling back to an empty frame.
+        if (minimum < floor || (best && best.score >= 0 && minimum <= best.target.focusScale)) continue;
         const focus = frameFocus(
           selectedHero,
           relatedHeroes,
