@@ -109,3 +109,14 @@ it("keeps converging tips apart and trims both ends on their final tangents", ()
     }
   }
 });
+
+it("drops a blocked lane reservation before reducing portrait clearance", () => {
+  const obstacle = { id: "portrait", x: 70, y: 0, radius: 16 };
+  const route = routeEdgeAroundObstacles(
+    { x: 0, y: 0 }, { x: 140, y: 0 }, [obstacle], 4,
+    [{ id: "lane", x: 1, y: 0, radius: 3 }]
+  );
+  for (const { x1, y1, x2, y2 } of routeSegments(route)) {
+    expect(distanceToSegment(obstacle, { x: x1, y: y1 }, { x: x2, y: y2 })).toBeGreaterThanOrEqual(20);
+  }
+});

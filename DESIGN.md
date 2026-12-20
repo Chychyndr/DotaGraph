@@ -26,8 +26,8 @@ https://www.figma.com/design/rydgq1wV8C0hlVb5n7Ohws/DotaGraph-Design?node-id=1-2
 
 Approximate portrait sizes:
 - default: 28 px;
-- active relationship: 28–42 CSS px in settled Focus;
-- selected: 52–76 CSS px with a gold ring in settled Focus;
+- active relationship: 27–44 CSS px in settled Focus;
+- selected: 49–76 CSS px with a gold ring in settled Focus;
 - hover may grow to about 36 px.
 
 Scale portraits independently while keeping their centers at the same world coordinates.
@@ -52,7 +52,7 @@ Matchup keeps the graph visible, emphasizes one pair, and changes the compact ca
 
 The percentage belongs to the source hero of the arrow.
 
-Prefer a source-side slot on the visible route. Keep percentages at 12 CSS px. When the gap is too short, a line connects the badge to the actual route clear of portraits. Place names outside active paths with the existing opaque canvas backing.
+Show matchup percentages only in HeroCard and MatchupCard. Keep the routes clear of numbers and connectors. Place names outside active paths with the existing opaque canvas backing.
 
 ## Product chrome decisions
 

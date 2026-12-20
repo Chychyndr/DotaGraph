@@ -41,6 +41,10 @@ function inspect() {
       return { x, y };
     });
   return {
+    rates: all(".relation-row").map((row) => ({
+      id: row.id.slice("relation-row-".length).replace("--", ">"),
+      text: row.querySelector("strong").textContent
+    })),
     stage: rect(document.querySelector(".graph")),
     card: rect(document.querySelector(".context-card")),
     nodes: all(".hero-node").map((n) => {

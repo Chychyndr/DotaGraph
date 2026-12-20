@@ -1,6 +1,6 @@
 # Focus geometry and verification
 
-[Issue #222](https://github.com/Chychyndr/DotaGraph/issues/222) supersedes the old desktop pan-only rule. The current snapshot and the reported baseline share patch 7.42a, generated on 2026-12-12 at 20:23 UTC.
+[Issue #222](https://github.com/Chychyndr/DotaGraph/issues/222) supersedes the old desktop pan-only rule. The historical offline layout comparison below used patch 7.42a, generated on 2026-12-12 at 20:23 UTC.
 
 ## Offline layout
 
@@ -24,19 +24,21 @@ uv run --locked --project pipeline python scripts/graph-audit/layout.py artifact
 
 ## Runtime geometry
 
-The SVG uses CSS pixels. A resize observer measures the graph rectangle after the header, safe-area padding and any in-flow card. It also accounts for overlay cards and warnings. Overview fits the roster. Focus searches a bounded grid of offsets and scales, rewards full neighbors and central framing, penalizes cut rings and gives the Matchup partner extra weight. When the winning frame crowds a name or percentage, try larger minimum scales. For a name more than 42 px from its ring, compare wider spacing. Each extra 32 px beyond the 30 px review threshold costs about one visible neighbor in the fit score. Pan and zoom interrupt the eased camera transition. Switching between focused heroes commits the new camera and labels together. Browsers with View Transitions blend the two complete frames. Reduced motion and other browsers switch directly.
+The SVG uses CSS pixels. A resize observer measures the graph, card and notices. Focus tries asymmetric offsets and several scales, including scales below one. It rewards fully visible neighbors, prioritizes the Matchup partner and penalizes clipped rings. The closest portraits limit zooming out so that the selected ring, arrowhead and related portrait remain distinct. If a name conflicts with the geometry, the camera tries wider spacing. Long names may wrap.
 
-The selected portrait has a separate size floor. Shared endpoints are separated in angular order. Paths leave those ports radially and follow short visibility routes around padded circles. Nearby parallel shafts reserve additional space. The last segment determines the target trim. The SVG marker reference is its tip. The badge solver uses the resulting polyline, ring bounds and marker clearance. Short visible segments get first choice. When an inline slot is unavailable, test connectors from the route to a free rectangle. Name placement then respects those rectangles and lines. Long names can use two lines when the single-line box would cross another element or sit far from its portrait.
+Arrows leave angularly spaced ports and follow short paths around the rings. When a reserved lane blocks every path, retry without lane reservations before reducing obstacle clearance. The last segment determines the target trim and the marker reference is its tip. Source rates stay in the summary and matchup cards.
 
 ## Browser audit
 
-Use Node 22.18 or newer, the locked dependencies and a Chromium installation. The baseline checkout and candidate must have identical roster and matchup observations. The workflow builds both from source. For the historic Pages artifact, extract its tarball under `artifacts/base/DotaGraph` and use `node scripts/graph-audit/capture.mjs before artifacts/base/DotaGraph /DotaGraph/` for the first capture instead.
+Use Node 22.18 or newer. Build each renderer with the same catalog, portraits and current snapshot. The workflow copies the candidate data to the comparison checkout before building. To include a third renderer, capture it under `pr` and pass `--with-pr` to the report command.
 
 ```sh
 npm ci
 npx playwright install --with-deps chromium firefox webkit
 npm run build
-git worktree add --detach ../graph-before f737d2b3043727f004aa51324ebead05e3decb75
+git worktree add --detach ../graph-before origin/main
+cp public/data/current-matchups.json ../graph-before/public/data/
+cp src/data/heroCatalog.json ../graph-before/src/data/
 npm --prefix ../graph-before ci
 npm --prefix ../graph-before run build
 node scripts/graph-audit/capture.mjs before ../graph-before/dist
@@ -53,6 +55,6 @@ npm run design:detect
 
 Open `artifacts/geometry/index.html` after extraction. The gallery embeds the filters and loads unannotated screenshots locally. Each screenshot has an adjacent JSON record. `metrics.json` contains both revisions, state-level findings and viewport summaries. The capture enumerates the DOM roster and uses reduced motion at DPR 1. The interaction test uses DPR 2 and Chromium touch input. Browser emulation cannot establish physical-device behavior.
 
-The original 1,548 flagged states used a different detector. The new comparison runs one detector on both revisions. It checks transformed stroke widths, circular rings, triangular markers, label bounds, connector clearance, card overlap and clipping. A completely off-stage neighbor is counted separately. A partially visible ring or occluded label still counts as a defect. The report checks identical active edge sets, every previously rendered percentage, source rates from the current snapshot and full screenshot coverage.
+The audit checks complete screenshot coverage, identical directed edges, card rates against the snapshot, ring and marker clearance, names, clipping and panel overlap. It writes the gallery, JSON and CSV before returning a failing status for visual defects. Remote endpoints remain in the relationship list. Only a fully offstage portrait qualifies as remote.
 
-Visual review uses 48 px for the selected portrait, 26 px for related portraits and 12 px for type. In the 390×844 Viper comparison the old 15 px portrait and scaled text lost facial and numeral detail. The 52 px portrait, 28 px neighbors and full-size 46×18 badges remain distinct at native size. The collapsed card measures 90 px against the previous 360 px. Length above 85% of the shorter graph dimension, detours above 1.5× with over 25 px excess, leaders above 80 px and names more than 30 px beyond a ring invite inspection. Those distances alone do not prove a collision.
+Crossings count pairs of paths with a proper intersection. Utilization is the fraction of the available graph area spanned by the bounding box of fully visible active rings, excluding card overlap. The report also counts fully visible marker triangles and lists visible related portrait diameters. Review flags include a selected diameter below 48 px, related diameter below 26 px, type below 12 px, names farther than 30 px from their ring, long links and substantial detours. These thresholds guide visual inspection.

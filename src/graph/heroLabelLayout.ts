@@ -1,4 +1,3 @@
-import { intersects } from "./edgeLabelLayout";
 export interface HeroLabelSegment {
   x1: number;
   y1: number;
@@ -45,6 +44,32 @@ interface Rect {
   right: number;
   top: number;
   bottom: number;
+}
+
+function intersects(rect: Rect, s: HeroLabelSegment) {
+  if (
+    Math.max(s.x1, s.x2) < rect.left ||
+    Math.min(s.x1, s.x2) > rect.right ||
+    Math.max(s.y1, s.y2) < rect.top ||
+    Math.min(s.y1, s.y2) > rect.bottom
+  )
+    return false;
+  let lo = 0,
+    hi = 1;
+  for (const [a, b, min, max] of [
+    [s.x1, s.x2, rect.left, rect.right],
+    [s.y1, s.y2, rect.top, rect.bottom]
+  ]) {
+    if (a === b) {
+      if (a < min || a > max) return false;
+    } else {
+      const t = (min - a) / (b - a),
+        u = (max - a) / (b - a);
+      lo = Math.max(lo, Math.min(t, u));
+      hi = Math.min(hi, Math.max(t, u));
+    }
+  }
+  return lo <= hi;
 }
 
 const TWO_PI = Math.PI * 2;
@@ -108,10 +133,10 @@ export function layoutHeroLabels(
   segments: HeroLabelSegment[],
   obstacles: HeroLabelObstacle[],
   bounds?: HeroLabelBounds,
-  reserved: Rect[] = []
+  focus = false
 ) {
   const placements = new Map<string, HeroLabelPlacement>();
-  const placedRects: Rect[] = [...reserved];
+  const placedRects: Rect[] = [];
 
   for (const input of inputs) {
     let best:
@@ -148,7 +173,7 @@ export function layoutHeroLabels(
           const score =
             extraDistance +
             penalty +
-            angularDistance(angle, input.preferredAngle) * (reserved.length ? 4 : 100) +
+            angularDistance(angle, input.preferredAngle) * (focus ? 4 : 100) +
             (placedRects.some((r) => rectsOverlap(r, rect)) ? 1e6 : 0) +
             (nearby.some((o) => circleTouchesRect(o, rect)) ? 1e5 : 0) +
             (segments.some((s) => intersects(rect, s)) ? 1e4 : 0);
@@ -157,7 +182,7 @@ export function layoutHeroLabels(
       }
       // A long name can slide along the top or bottom of a portrait.
       // Probe these slots more finely before letting it drift to another node.
-      if (best && best.score > 28 && reserved.length) {
+      if (best && best.score > 28 && focus) {
         for (let dy = -56; dy <= 56; dy += 4) {
           for (let dx = -halfWidth - 40; dx <= halfWidth + 40; dx += 4) {
             const gap =

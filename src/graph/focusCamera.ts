@@ -135,17 +135,17 @@ export function frameFocus(
   related: GraphPoint[],
   frame: Frame,
   matchup?: GraphPoint,
-  min = 1
+  min = 0.8
 ) {
   const width = frame.right - frame.left;
   const height = frame.bottom - frame.top;
   const cx = (frame.left + frame.right) / 2;
   const cy = (frame.top + frame.bottom) / 2;
-  const max = clamp(Math.min(width, height) / 360, min + 0.36, 2.45);
+  const max = clamp(Math.min(width, height) / 360, Math.max(1.45, min + 0.36), 2.45);
 
   let best = { x: cx, y: cy, scale: max, score: -Infinity };
-  const extentX = Math.max(0, Math.min(width * 0.29, width / 2 - 126));
-  const extentY = Math.max(0, Math.min(height * 0.29, height / 2 - 110));
+  const extentX = Math.max(0, Math.min(width * 0.4, width / 2 - 52));
+  const extentY = Math.max(0, Math.min(height * 0.4, height / 2 - 52));
   for (let step = 0; step <= 32; step++) {
     if (step > 16 && best.score >= 0) break;
     const scale = step <= 16 ? min + (step / 16) * (max - min) : max + (step - 16) * 0.05;
@@ -158,7 +158,7 @@ export function frameFocus(
       const x = cx + (extentX * i) / 6;
       for (let j = -6; j <= 6; j++) {
         const y = cy + (extentY * j) / 6;
-        let score = (0.85 * scale) / max - 0.009 * (i * i + j * j);
+        let score = (0.85 * scale) / max - 0.007 * (i * i + j * j);
         for (const { dx, dy, weight } of offsets) {
           const margin = Math.min(
             x + dx - frame.left,
@@ -166,7 +166,7 @@ export function frameFocus(
             y + dy - frame.top,
             frame.bottom - y - dy
           );
-          if (margin >= 30) score += weight + Math.min(0.13, (margin - 30) / 300);
+          if (margin >= Math.max(21, Math.min(26, scale * 14 + 4))) score += 2 * weight + Math.min(0.09, (margin - 21) / 400);
           // A desktop panel occupies part of the SVG. A neighbor to the
           // left of this frame can still be on screen under the panel.
           else if (
@@ -177,12 +177,24 @@ export function frameFocus(
             y + dy > frame.top - 35 &&
             y + dy < frame.bottom + 35
           )
-            score -= 50;
-          else if (margin > -38) score -= margin < 25 && margin > -35 ? 50 : 1;
+            score -= 100;
+          else if (margin > -38) score -= margin > -30 ? 100 : 1;
         }
         if (score > best.score) best = { x, y, scale, score };
       }
     }
   }
   return best;
+}
+
+// Reserve a radial marker lane between the selected ring and the closest
+// portrait. Active neighbors also need a full-size ring and a visible shaft.
+export function focusFloor(selected: GraphPoint, related: GraphPoint[], heroes: GraphPoint[]) {
+  const scaleFor = (p: GraphPoint, clearance: number) =>
+    clearance / (Math.hypot(p.x - selected.x, p.y - selected.y) || Infinity);
+  return Math.max(
+    0.8,
+    ...heroes.map((p) => scaleFor(p, 55)),
+    ...related.map((p) => scaleFor(p, 67))
+  );
 }

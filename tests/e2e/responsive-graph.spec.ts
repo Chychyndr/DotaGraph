@@ -2,14 +2,14 @@ import { expect, test } from "@playwright/test";
 
 test.use({ reducedMotion: "reduce", hasTouch: true, deviceScaleFactor: 2 });
 
-test("touch, resize and selection preserve the same world and every rate", async ({
+test("touch, resize and selection preserve the same world and every relationship", async ({
   page,
   browserName
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/?hero=viper");
   const camera = page.locator(".graph-camera");
-  const badge = page.locator(".edge-label");
+  const rows = page.locator(".relation-row");
   await expect(page.locator(".hero-selected")).toHaveId("graph-hero-viper");
   await expect(page.locator("#hero-atlas-image")).toHaveCount(1);
   const positions = () =>
@@ -70,8 +70,9 @@ test("touch, resize and selection preserve the same world and every rate", async
       .toBe(true);
     await expect(page.locator(".hero-selected")).toHaveId("graph-hero-viper");
     expect(await positions()).toEqual(original);
-    await expect(badge).toHaveCount(await page.locator(".edge-active").count());
-    expect(await badge.count()).toBeGreaterThan(0);
+    await expect(rows).toHaveCount(await page.locator(".edge-active").count());
+    await expect(graph.locator(".edge-label, .edge-label-leader")).toHaveCount(0);
+    expect(await rows.count()).toBeGreaterThan(0);
     await page.screenshot({ path: `artifacts/screenshots/touch-${browserName}-${width}x${height}.png` });
   }
   await expect(camera).toHaveAttribute("transform", frame!);
@@ -89,7 +90,7 @@ test("touch, resize and selection preserve the same world and every rate", async
   await expect(page.locator(".context-card")).toHaveCount(0);
 });
 
-test("switching distant heroes keeps percentages in the graph on every frame", async ({ page }) => {
+test("switching distant heroes keeps hero names in the graph on every frame", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/?hero=viper");
@@ -108,8 +109,8 @@ test("switching distant heroes keeps percentages in the graph on every frame", a
       const selected = document.querySelector(".hero-selected")!.id;
       seen.add(selected);
       const box = document.querySelector(".graph")!.getBoundingClientRect();
-      const labels = [...document.querySelectorAll(".edge-label")];
-      if (labels.length !== document.querySelectorAll(".edge-active").length) faults.push("missing");
+      const labels = [...document.querySelectorAll(".hero-label-group")];
+      if (!labels.length) faults.push("missing");
       for (const [i, label] of labels.entries()) {
         const a = label.getBoundingClientRect();
         if (a.left < box.left || a.right > box.right || a.top < box.top || a.bottom > box.bottom)

@@ -35,8 +35,8 @@
 - Up to five outgoing relationships in cyan.
 - Hero names sit outside active relationship paths, stay clear of the desktop HeroCard, and have an opaque canvas backing so edges cannot visually cut through the text.
 - Tiny arrowheads clarify direction.
-- Each active relationship keeps its full-size percentage. A short leader connects a displaced badge to its route.
-- Win-rate pills must not overlap any visible hero-name label or visible hero portrait.
+- HeroCard lists the source win rate for every active arrow, including remote endpoints. Use Show matchups on compact screens. MatchupCard shows the selected pair’s evidence.
+- The graph displays names and directed arrows without percentage badges or leaders.
 - Active relationship lines must not cross unrelated active hero portraits; blocked straight segments must use deterministic collision-free routing.
 - Focus never creates a second node arrangement or moves heroes into a separate ring/arc layout.
 - The HeroCard section headings do not show “x/5” counters.

@@ -2,6 +2,11 @@ name: Graph geometry
 on:
   pull_request:
     paths:
+      - "src/**"
+      - "index.html"
+      - "pipeline/dotagraph_pipeline/layout.py"
+      - "pipeline/dotagraph_pipeline/generate_current_bundle.py"
+      - "scripts/generate-hero-atlas.mjs"
       - "scripts/graph-audit/**"
       - ".github/workflows/graph-audit.yml"
   workflow_dispatch:
@@ -41,11 +46,12 @@ jobs:
           key: hero-atlas-${{ steps.portraits.outputs.patch }}-${{ hashFiles('src/data/heroAtlasGeometry.json', 'src/data/heroCatalog.json', 'scripts/generate-hero-atlas.mjs') }}
       - name: Build both renderers with identical assets and locked packages
         run: |
-          cmp package-lock.json base/package-lock.json
+          cp public/data/current-matchups.json base/public/data/
+          cp src/data/heroCatalog.json base/src/data/
           npm run build
           mkdir -p base/public/assets
           cp public/assets/heroes-atlas.* base/public/assets/
-          ln -s "$PWD/node_modules" base/node_modules
+          npm --prefix base ci --ignore-scripts
           npm --prefix base run build
       - run: npx playwright install --with-deps chromium firefox webkit
       - name: Capture the full roster

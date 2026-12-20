@@ -66,11 +66,13 @@ export function routeEdgeAroundObstacles(
   start: EdgeRoutePoint,
   end: EdgeRoutePoint,
   obstacles: EdgeRouteObstacle[],
-  clearance = DEFAULT_CLEARANCE
+  clearance = DEFAULT_CLEARANCE,
+  lanes: EdgeRouteObstacle[] = []
 ): EdgeRoute {
-  const blockers = obstacles.filter((o) => distanceToSegment(o, start, end) < o.radius + clearance);
+  const barriers = lanes.length ? [...obstacles, ...lanes] : obstacles;
+  const blockers = barriers.filter((o) => distanceToSegment(o, start, end) < o.radius + clearance);
   if (!blockers.length) return { points: [start, end], detoured: false, blockers: [] };
-  const nearby = obstacles.filter((o) => distanceToSegment(o, start, end) < o.radius + clearance + 85);
+  const nearby = barriers.filter((o) => distanceToSegment(o, start, end) < o.radius + clearance + 85);
   const expanded = new Set<EdgeRouteObstacle>();
   const vertices = [start, end];
   const costs = [0, Infinity];
@@ -104,6 +106,8 @@ export function routeEdgeAroundObstacles(
       }
     }
     if (next < 0) {
+      // Lane spacing is optional. Preserve portrait clearance first.
+      if (lanes.length) return routeEdgeAroundObstacles(start, end, obstacles, clearance);
       // Tight zoom can close the clearance corridor. Retry with stroke
       // clearance only, never send a line on a viewport-sized excursion.
       if (clearance > 1) return routeEdgeAroundObstacles(start, end, obstacles, 1);
@@ -177,7 +181,7 @@ export function routeFromPort(
   incoming: boolean,
   previous: EdgeRoute[]
 ) {
-  const lead = toward(center, port, center.radius + GAP + HEAD + 2);
+  const lead = toward(center, port, center.radius + GAP + HEAD);
   // Reserve a few points along earlier shafts so nearly parallel links
   // take separate passages through the same group of portraits.
   const lanes: EdgeRouteObstacle[] = [];
@@ -199,7 +203,7 @@ export function routeFromPort(
       }
     }
   }
-  const route = routeEdgeAroundObstacles(lead, neighbor, [...obstacles, ...lanes], 4);
+  const route = routeEdgeAroundObstacles(lead, neighbor, obstacles, 4, lanes);
   const points = route.points;
   points[points.length - 1] = toward(neighbor, points[points.length - 2], neighbor.radius + GAP);
   points.unshift(port);

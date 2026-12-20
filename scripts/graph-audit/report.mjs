@@ -17,33 +17,38 @@ const sourceRates = new Map(
 const root = "artifacts/geometry";
 const read = (path) => JSON.parse(readFileSync(root + "/" + path + ".json", "utf8"));
 const matrix = read("before/matrix");
-assert.deepEqual(read("after/matrix"), matrix);
 assert.deepEqual([...matrix.ids].sort(), [...ids.values()].sort());
+const phases = process.argv.includes("--with-pr") ? ["before", "pr", "after"] : ["before", "after"];
+for (const phase of phases.slice(1)) assert.deepEqual(read(phase + "/matrix"), matrix);
 const rows = [];
 for (const size of matrix.sizes)
   for (const hero of matrix.ids) {
     const key = size + "/" + hero;
-    const [before, after] = ["before", "after"].map((version) => {
+    const captures = phases.map((version) => {
       assert(statSync(root + "/" + version + "/" + key + ".jpg").size > 0);
       const geometry = read(version + "/" + key);
       assert.equal(geometry.nodes.length, matrix.ids.length);
       assert.equal(geometry.nodes.find((n) => n.selected).id, hero);
       return geometry;
     });
-    assert.deepEqual(after.edges.map((e) => e.id).sort(), before.edges.map((e) => e.id).sort());
-    const rates = new Map(after.labels.map((l) => [l.id, l.text]));
-    const result = measure(after);
-    for (const l of before.labels.filter((l) => l.id.includes(">"))) {
-      if (rates.get(l.id) !== l.text) result.defects.push({ kind: "changed-rate", id: l.id });
+    const after = captures.at(-1);
+    const expected = after.edges.map((e) => e.id).sort();
+    const row = { size, hero };
+    for (const [i, geometry] of captures.entries()) {
+      assert.deepEqual(geometry.edges.map((e) => e.id).sort(), expected);
+      row[phases[i]] = measure(geometry, geometry.labels.some((l) => l.id.includes(">")));
     }
-    for (const { id } of after.edges) {
-      if (rates.has(id) && rates.get(id) !== sourceRates.get(id))
-        result.defects.push({ kind: "wrong-source-rate", id });
+    const rates = new Map(after.rates.map((r) => [r.id, r.text]));
+    if (after.rates.length !== expected.length) row.after.defects.push({ kind: "card-count", id: hero });
+    if (row.after.badges) row.after.defects.push({ kind: "graph-percentage", id: hero });
+    for (const id of expected) {
+      if (!sourceRates.has(id) || rates.get(id) !== sourceRates.get(id))
+        row.after.defects.push({ kind: "wrong-source-rate", id });
     }
-    rows.push({ size, hero, before: measure(before), after: result });
+    rows.push(row);
   }
 const summary = {};
-for (const phase of ["before", "after"]) {
+for (const phase of phases) {
   const data = rows.map((row) => row[phase]);
   const count = (group) =>
     Object.fromEntries(
@@ -70,18 +75,30 @@ for (const phase of ["before", "after"]) {
           2,
         visibleNeighbors: states.reduce((sum, r) => sum + r.visibleNeighbors, 0),
         remote: states.reduce((sum, r) => sum + r.remote.length, 0),
-        rates: states.reduce((sum, r) => sum + r.badges, 0),
+        crossings: states.reduce((sum, r) => sum + r.crossings, 0),
+        visibleHeads: states.reduce((sum, r) => sum + r.visibleHeads, 0),
+        meanUtilization: states.reduce((sum, r) => sum + r.utilization, 0) / states.length,
         edges: states.reduce((sum, r) => sum + r.edges, 0)
       };
     })
   };
 }
 console.log(JSON.stringify(summary, null, 2));
-writeFileSync(root + "/metrics.json", JSON.stringify({ matrix, summary, rows }));
+const report = JSON.stringify({ matrix, summary, rows, patch: snapshot.patch, generatedAt: snapshot.generatedAt });
+writeFileSync(root + "/metrics.json", report);
 const template = readFileSync(new URL("./gallery.html", import.meta.url), "utf8");
 writeFileSync(
   root + "/index.html",
   template.replace("/*DATA*/", () =>
-    JSON.stringify({ matrix, summary, rows }).replaceAll("<", "\\u003c")
+    report.replaceAll("<", "\\u003c")
   )
 );
+
+const fields = ["diameter", "visibleNeighbors", "edges", "visibleHeads", "crossings", "utilization"];
+writeFileSync(root + "/metrics.csv", [
+  ["phase", "size", "hero", ...fields, "defects"].join(","),
+  ...rows.flatMap((row) => phases.map((phase) =>
+    [phase, row.size, row.hero, ...fields.map((f) => row[phase][f]), row[phase].defects.length].join(",")
+  ))
+].join("\n") + "\n");
+if (summary.after.flagged) process.exitCode = 1;

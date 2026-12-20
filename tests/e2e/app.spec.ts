@@ -70,77 +70,6 @@ test("hovered hero label renders above every portrait node", async ({ page }) =>
   expect(layerOrder!.labels).toBeGreaterThan(layerOrder!.nodes);
 });
 
-test("win-rate badges render above every camera edge", async ({ page }) => {
-  await page.goto("/?hero=viper");
-  await expect(
-    page.getByRole("group", { name: "Dota 2 hero counter relationships" })
-  ).toBeVisible();
-  await expect(page.locator(".edge-label").first()).toBeVisible();
-
-  const order = await page.evaluate(() => {
-    const graph = document.querySelector("svg.graph");
-    if (!graph) return null;
-
-    const children = Array.from(graph.children);
-    const camera = children.find((child) => child.classList.contains("graph-camera"));
-    const labels = children.find((child) => child.classList.contains("edge-label-layer"));
-    if (!camera || !labels) return null;
-
-    return {
-      camera: children.indexOf(camera),
-      labels: children.indexOf(labels)
-    };
-  });
-
-  expect(order).not.toBeNull();
-  expect(order!.labels).toBeGreaterThan(order!.camera);
-});
-
-test("win-rate badges keep native screen scale after camera zoom", async ({ page }) => {
-  await page.setViewportSize({ width: 1366, height: 768 });
-  await page.goto("/?hero=viper");
-  await page.waitForTimeout(520);
-
-  const graph = page.getByRole("group", { name: "Dota 2 hero counter relationships" });
-  const camera = page.locator(".graph-camera");
-  const box = await graph.boundingBox();
-  expect(box).not.toBeNull();
-
-  const beforeTransform = await camera.getAttribute("transform");
-  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
-  await page.mouse.wheel(0, 420);
-  await expect.poll(() => camera.getAttribute("transform")).not.toBe(beforeTransform);
-
-  const scales = await page.evaluate(() => {
-    const graph = document.querySelector("svg.graph") as SVGSVGElement | null;
-    const camera = document.querySelector(".graph-camera") as SVGGElement | null;
-    const label = document.querySelector(".edge-label") as SVGGElement | null;
-    if (!graph || !camera || !label) return null;
-
-    const graphCtm = graph.getScreenCTM();
-    const labelCtm = label.getScreenCTM();
-    const cameraTransform = camera.getAttribute("transform") ?? "";
-    const cameraScaleMatch = cameraTransform.match(/scale\(([^)]+)\)/);
-    const localLabelScale = Number(label.dataset.labelScale ?? "1");
-    if (!graphCtm || !labelCtm || !cameraScaleMatch || !Number.isFinite(localLabelScale)) {
-      return null;
-    }
-
-    return {
-      graphScale: Math.hypot(graphCtm.a, graphCtm.b),
-      labelScale: Math.hypot(labelCtm.a, labelCtm.b),
-      localLabelScale,
-      cameraScale: Number(cameraScaleMatch[1])
-    };
-  });
-
-  expect(scales).not.toBeNull();
-  expect(scales!.cameraScale).toBeLessThan(1);
-  expect(
-    Math.abs(scales!.labelScale - scales!.graphScale * scales!.localLabelScale)
-  ).toBeLessThan(0.01);
-});
-
 test("initial overview centers the actual hero bounds", async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto("/");
@@ -409,321 +338,6 @@ test("focused hero names stay clear of active relationship lines", async ({ page
   });
 
   expect(intersections).toEqual([]);
-});
-
-test("focused win-rate labels stay source-anchored and do not overlap", async ({ page }) => {
-  await page.goto("/?hero=viper");
-  await page.waitForTimeout(520);
-
-  const labels = page.locator(".edge-label");
-  await expect(labels.first()).toBeVisible();
-  const labelCount = await labels.count();
-  expect(labelCount).toBeGreaterThan(0);
-  expect(labelCount).toBeLessThanOrEqual(10);
-
-  const boxes: Array<{
-    source: string;
-    target: string;
-    text: string;
-    t: number;
-    scale: number;
-    external: boolean;
-    box: { x: number; y: number; width: number; height: number };
-  }> = [];
-  for (let index = 0; index < labelCount; index += 1) {
-    const label = labels.nth(index);
-    const t = Number(await label.getAttribute("data-label-t"));
-    const external = await label.getAttribute("data-label-external");
-    const entry = label.locator("xpath=..");
-    const leader = entry.locator(".edge-label-leader");
-
-    expect(Number.isFinite(t)).toBe(true);
-    if (external === "true") {
-      await expect(leader).toHaveCount(1);
-      expect(await leader.boundingBox()).not.toBeNull();
-      expect(t).toBeGreaterThanOrEqual(0);
-      expect(t).toBeLessThanOrEqual(1);
-    } else {
-      await expect(leader).toHaveCount(0);
-      expect(t).toBeGreaterThanOrEqual(0.12);
-      expect(t).toBeLessThanOrEqual(0.88);
-    }
-
-    const box = await label.boundingBox();
-    expect(box).not.toBeNull();
-    boxes.push({
-      source: await label.getAttribute("data-source-hero") ?? "unknown",
-      target: await label.getAttribute("data-target-hero") ?? "unknown",
-      text: (await label.textContent())?.trim() ?? "",
-      t,
-      scale: Number(await label.getAttribute("data-label-scale")),
-      external: external === "true",
-      box: box!
-    });
-  }
-
-  for (let a = 0; a < boxes.length; a += 1) {
-    for (let b = a + 1; b < boxes.length; b += 1) {
-      const first = boxes[a];
-      const second = boxes[b];
-      const overlapWidth = Math.min(
-        first.box.x + first.box.width,
-        second.box.x + second.box.width
-      ) - Math.max(first.box.x, second.box.x);
-      const overlapHeight = Math.min(
-        first.box.y + first.box.height,
-        second.box.y + second.box.height
-      ) - Math.max(first.box.y, second.box.y);
-
-      expect(
-        overlapWidth > 0 && overlapHeight > 0,
-        `${first.source}->${first.target} (${first.text}, t=${first.t.toFixed(3)}, scale=${first.scale.toFixed(2)}, external=${first.external}, box=${JSON.stringify(first.box)}) overlaps ` +
-          `${second.source}->${second.target} (${second.text}, t=${second.t.toFixed(3)}, scale=${second.scale.toFixed(2)}, external=${second.external}, box=${JSON.stringify(second.box)})`
-      ).toBe(false);
-    }
-  }
-
-  mkdirSync("artifacts/screenshots", { recursive: true });
-  await page.screenshot({
-    path: "artifacts/screenshots/focus-viper-label-layout.png",
-    fullPage: true
-  });
-});
-
-test("focus win-rate badges stay attached to rendered relationship paths", async ({ page, request }) => {
-  await page.setViewportSize({ width: 1366, height: 768 });
-  const response = await request.get("/data/current-matchups.json");
-  expect(response.ok()).toBe(true);
-  const snapshot = await response.json() as {
-    relationships: Array<{ sourceSlug: string; targetSlug: string }>;
-  };
-  let heroesWithBadges = 0;
-
-  for (const heroId of [
-    "dragon-knight",
-    "rubick",
-    "ancient-apparition",
-    "spirit-breaker",
-    "chen"
-  ]) {
-    await page.goto(`/?hero=${heroId}`);
-    await expect(page.locator(".hero-selected")).toHaveId("graph-hero-" + heroId);
-    await expect(page.locator("#hero-atlas-image")).toHaveCount(1);
-    await page.evaluate(() => document.fonts.ready);
-    await page.waitForTimeout(520);
-
-    // A new patch can leave a low-sample hero with no eligible counters.
-    // Check that empty state against the data before testing badge geometry.
-    const slug = heroId.replaceAll("-", "_");
-    const hasRelationships = snapshot.relationships.some(
-      (row) => row.sourceSlug === slug || row.targetSlug === slug
-    );
-    await expect(page.locator(".context-card")).toBeVisible();
-    if (!hasRelationships) {
-      await expect(page.locator(".context-card .card-empty")).toHaveCount(2);
-      await expect(page.locator(".relation-row")).toHaveCount(0);
-      await expect(page.locator(".edge-label")).toHaveCount(0);
-      continue;
-    }
-    heroesWithBadges += 1;
-
-    const geometry = await page.evaluate(() => {
-      const labels = [...document.querySelectorAll<SVGGElement>(".edge-label")];
-      const activePortraits = [
-        ...document.querySelectorAll<SVGGraphicsElement>(
-          ".hero-selected .hero-portrait-node, .hero-active .hero-portrait-node"
-        )
-      ];
-
-      const transformPoint = (
-        x: number,
-        y: number,
-        matrix: DOMMatrix
-      ) => ({
-        x: matrix.a * x + matrix.c * y + matrix.e,
-        y: matrix.b * x + matrix.d * y + matrix.f
-      });
-
-      const pointToSegmentDistance = (
-        point: { x: number; y: number },
-        start: { x: number; y: number },
-        end: { x: number; y: number }
-      ) => {
-        const dx = end.x - start.x;
-        const dy = end.y - start.y;
-        const lengthSquared = dx * dx + dy * dy;
-        if (lengthSquared <= 1e-9) {
-          return Math.hypot(point.x - start.x, point.y - start.y);
-        }
-
-        const t = Math.max(
-          0,
-          Math.min(
-            1,
-            ((point.x - start.x) * dx + (point.y - start.y) * dy) /
-              lengthSquared
-          )
-        );
-        return Math.hypot(
-          point.x - (start.x + dx * t),
-          point.y - (start.y + dy * t)
-        );
-      };
-
-      const rows = labels.map(label => {
-        const source = label.dataset.sourceHero ?? "";
-        const target = label.dataset.targetHero ?? "";
-        const edge = document.querySelector<SVGElement>(
-          `.edge.edge-active[data-source-hero="${source}"][data-target-hero="${target}"]`
-        );
-        const labelMatrix = label.getScreenCTM();
-        const edgeMatrix = edge?.getScreenCTM();
-        if (!edge || !labelMatrix || !edgeMatrix) return null;
-
-        const localPoints: Array<{ x: number; y: number }> = [];
-        if (edge instanceof SVGLineElement) {
-          localPoints.push(
-            { x: edge.x1.baseVal.value, y: edge.y1.baseVal.value },
-            { x: edge.x2.baseVal.value, y: edge.y2.baseVal.value }
-          );
-        } else if (edge instanceof SVGPolylineElement) {
-          for (let index = 0; index < edge.points.numberOfItems; index += 1) {
-            const point = edge.points.getItem(index);
-            localPoints.push({ x: point.x, y: point.y });
-          }
-        }
-
-        if (localPoints.length < 2) return null;
-
-        const screenPoints = localPoints.map((point) =>
-          transformPoint(point.x, point.y, edgeMatrix)
-        );
-        const center = transformPoint(0, 0, labelMatrix);
-        const distanceToRoute = Math.min(
-          ...screenPoints
-            .slice(1)
-            .map((point, index) =>
-              pointToSegmentDistance(center, screenPoints[index], point)
-            )
-        );
-        const badge = label.getBoundingClientRect();
-
-        const overlapsPortrait = activePortraits.some(portrait => {
-          const box = portrait.getBoundingClientRect();
-          return (
-            badge.left < box.right &&
-            badge.right > box.left &&
-            badge.top < box.bottom &&
-            badge.bottom > box.top
-          );
-        });
-
-        const external = label.dataset.labelExternal === "true";
-        const labelT = Number(label.dataset.labelT);
-        const leader = label
-          .closest(".edge-label-entry")
-          ?.querySelector<SVGLineElement>(".edge-label-leader");
-        const leaderMatrix = leader?.getScreenCTM();
-        let leaderLength = 0;
-        let leaderLineDistance = 0;
-
-        if (leader && leaderMatrix) {
-          const leaderStart = transformPoint(
-            leader.x1.baseVal.value,
-            leader.y1.baseVal.value,
-            leaderMatrix
-          );
-          const leaderEnd = transformPoint(
-            leader.x2.baseVal.value,
-            leader.y2.baseVal.value,
-            leaderMatrix
-          );
-          leaderLength = Math.hypot(
-            leaderEnd.x - leaderStart.x,
-            leaderEnd.y - leaderStart.y
-          );
-          leaderLineDistance = Math.max(
-            Math.min(...screenPoints.slice(1).map((p,i) =>
-              pointToSegmentDistance(leaderStart, screenPoints[i],p))),
-            Math.hypot(leaderEnd.x-center.x,leaderEnd.y-center.y)
-          );
-          for (const ring of document.querySelectorAll(".node-ring")) {
-            const rect=ring.getBoundingClientRect();
-            const r=rect.width/2;
-            if (pointToSegmentDistance({x:rect.left+r,y:rect.top+r},leaderStart,leaderEnd)<r+.6)
-              throw new Error("Leader crossed a hero ring");
-          }
-        }
-
-        return {
-          source,
-          target,
-          t: labelT,
-          offset: Number(label.dataset.labelOffset),
-          external,
-          leaderExists: Boolean(leader),
-          leaderLength,
-          leaderLineDistance,
-          distanceToRoute,
-          overlapsPortrait
-        };
-      }).filter((row): row is NonNullable<typeof row> => row !== null);
-
-      return { rows };
-    });
-
-    expect(geometry.rows.length).toBeGreaterThan(0);
-    expect(geometry.rows.length).toBe(await page.locator(".edge-active").count());
-    for (const row of geometry.rows) {
-      expect(row.offset).toBe(0);
-      if (row.external) {
-        expect(row.leaderExists).toBe(true);
-        expect(
-          row.t >= 0 && row.t <= 1,
-          `${heroId}: ${row.source}->${row.target}`
-        ).toBe(true);
-        expect(
-          row.leaderLineDistance,
-          `${heroId}: ${row.source}->${row.target} leader detached from its route or badge`
-        ).toBeLessThan(1.25);
-        expect(
-          row.leaderLength,
-          `${heroId}: ${row.source}->${row.target} leader became too long`
-        ).toBeLessThanOrEqual(160);
-      } else {
-        expect(
-          row.distanceToRoute,
-          `${heroId}: ${row.source}->${row.target}`
-        ).toBeLessThan(1.25);
-      }
-      expect(row.overlapsPortrait).toBe(false);
-    }
-  }
-  expect(heroesWithBadges).toBeGreaterThan(0);
-});
-
-test("mobile Focus keeps every badge at readable CSS dimensions", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/?hero=viper", { waitUntil: "networkidle" });
-  await page.waitForTimeout(520);
-
-  const geometry = await page.locator(".edge-label").evaluateAll((labels) =>
-    labels.map((label) => {
-      const box = label.getBoundingClientRect();
-      return {
-        width: box.width,
-        height: box.height,
-        scale: Number((label as SVGGElement).dataset.labelScale)
-      };
-    })
-  );
-
-  expect(geometry.length).toBeGreaterThan(0);
-  for (const badge of geometry) {
-    expect(badge.width).toBeCloseTo(46, 1);
-    expect(badge.height).toBeCloseTo(18, 1);
-    expect(badge.scale).toBe(1);
-  }
 });
 
 test("hero artwork loads from one local atlas without Steamstatic requests", async ({ page }) => {
@@ -1498,7 +1112,7 @@ for (const viewport of [
           const graphRect = element.getBoundingClientRect();
           const tolerance = 1;
 
-          return Array.from(element.querySelectorAll<SVGGElement>(".edge-label"))
+          return Array.from(element.querySelectorAll<SVGGElement>(".hero-label-group"))
             .flatMap((label) => {
               const rect = label.getBoundingClientRect();
               const clipped =
@@ -1508,7 +1122,7 @@ for (const viewport of [
                 rect.bottom > graphRect.bottom + tolerance;
 
               return clipped
-                ? [`${label.dataset.sourceHero}->${label.dataset.targetHero}`]
+                ? [label.dataset.heroLabel]
                 : [];
             });
         })
@@ -1530,3 +1144,32 @@ for (const viewport of [
     await expect(page.getByRole("button", { name: "Reset" })).toBeVisible();
   });
 }
+
+test("every directed arrow has its source rate in the summary only", async ({ page, request }) => {
+  const response = await request.get("/data/current-matchups.json");
+  expect(response.ok()).toBe(true);
+  const snapshot = await response.json();
+  const ids = new Map(heroCatalog.map((h) => [h.slug, heroIdForSlug(h.slug, h.name)]));
+  const rates = new Map<string, string>();
+  for (const row of snapshot.relationships) {
+    rates.set(ids.get(row.sourceSlug) + "--" + ids.get(row.targetSlug),
+      (row.sourceWinRate * 100).toFixed(1) + "%");
+  }
+  for (const id of ["dragon-knight", "rubick", "ancient-apparition", "spirit-breaker", "chen"]) {
+    await page.goto("/?hero=" + id);
+    await expect(page.locator(".hero-selected")).toHaveId("graph-hero-" + id);
+    await expect(page.locator(".graph text").filter({ hasText: "%" })).toHaveCount(0);
+    const pairs = await page.locator(".edge-active").evaluateAll((edges) =>
+      edges.map((e) => e.getAttribute("data-source-hero") + "--" + e.getAttribute("data-target-hero"))
+    );
+    await expect(page.locator(".relation-row")).toHaveCount(pairs.length);
+    if (!pairs.length) {
+      expect([...rates.keys()].some((key) => key.split("--").includes(id))).toBe(false);
+      await expect(page.locator(".card-empty")).toHaveCount(2);
+    }
+    for (const pair of pairs) {
+      expect(rates.has(pair)).toBe(true);
+      await expect(page.locator("#relation-row-" + pair + " strong")).toHaveText(rates.get(pair)!);
+    }
+  }
+});

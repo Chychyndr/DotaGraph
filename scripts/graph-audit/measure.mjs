@@ -38,7 +38,7 @@ function marker(edge) {
   ].map(([u, v]) => ({ x: b.x + x * u - y * v, y: b.y + y * u + x * v }));
 }
 
-export function measure({ nodes, labels, edges, stage, card }) {
+export function measure({ nodes, labels, edges, stage, card }, expectBadges = false) {
   const defects = [],
     review = [],
     remote = [];
@@ -50,7 +50,13 @@ export function measure({ nodes, labels, edges, stage, card }) {
   const box = (l) => expand(l, l.id.includes(">") ? 0.5 : 0);
   const diskHits = (n, r) =>
     Math.hypot(Math.max(0, r.left - n.x, n.x - r.right), Math.max(0, r.top - n.y, n.y - r.bottom)) < n.r;
-  let shown = 0;
+  const shownNodes = [];
+  for (const [i, a] of nodes.entries()) {
+    for (const b of nodes.slice(i + 1)) {
+      if (distance(a, b) < a.r + b.r && (a.active || b.active))
+        add("portrait-portrait", a.id + " / " + b.id);
+    }
+  }
   for (const n of active) {
     if (!diskHits(n, stage) && !n.selected) {
       remote.push(n.id);
@@ -59,7 +65,7 @@ export function measure({ nodes, labels, edges, stage, card }) {
     if (diskHits(n, card)) add("portrait-card", n.id);
     if (!contains(expand(stage, -n.r), n)) add("portrait-clip", n.id);
     if (contains(expand(stage, -n.r), n) && !diskHits(n, card)) {
-      shown++;
+      shownNodes.push(n);
       if (!labels.some((l) => l.id === n.id)) add("missing-name", n.id);
     }
     if (n.diameter < (n.selected ? 48 : 26) - 0.05) add("small-portrait", n.id, review);
@@ -102,8 +108,8 @@ export function measure({ nodes, labels, edges, stage, card }) {
     if (!remote.includes(source) && !visible(e.points[0])) add("hidden-start", e.id);
     if (e.stroke < 1.39 || e.width < 6) add("thin-arrow", e.id, review);
     const badge = badges.find((l) => l.id === e.id);
-    if (!badge) add("missing-badge", e.id);
-    else {
+    if (expectBadges && !badge) add("missing-badge", e.id);
+    if (badge) {
       const anchor = badge.leader?.points[0] ?? center(badge);
       if (
         path.every((line) => gap(anchor, line) > 1.25) ||
@@ -130,9 +136,32 @@ export function measure({ nodes, labels, edges, stage, card }) {
         add(l.id.includes(">") ? "stroke-badge" : "stroke-name", e.id + " / " + l.id);
     }
   }
+  const area = (box) => Math.max(0, box.right - box.left) * Math.max(0, box.bottom - box.top);
+  const uncovered = (box) => area(box) - area({
+    left: Math.max(box.left, card.left), right: Math.min(box.right, card.right),
+    top: Math.max(box.top, card.top), bottom: Math.min(box.bottom, card.bottom)
+  });
+  const bounds = {
+    left: Math.min(...shownNodes.map((n) => n.x - n.r)),
+    top: Math.min(...shownNodes.map((n) => n.y - n.r)),
+    right: Math.max(...shownNodes.map((n) => n.x + n.r)),
+    bottom: Math.max(...shownNodes.map((n) => n.y + n.r))
+  };
+  const utilization = shownNodes.length
+    ? uncovered(bounds) / uncovered(stage)
+    : 0;
+  let crossings = 0;
+  for (const [i, a] of edges.entries())
+    for (const b of edges.slice(i + 1))
+      if (segments(a.points).some((s) => segments(b.points).some((t) => intersects(s, t))))
+        crossings++;
   return {
+    crossings,
+    utilization: +utilization.toFixed(4),
+    visibleHeads: edges.filter((e) => marker(e).every(visible)).length,
+    relatedDiameters: shownNodes.filter((n) => !n.selected).map((n) => +n.diameter.toFixed(1)),
     diameter: +selected.diameter.toFixed(1),
-    visibleNeighbors: shown - 1,
+    visibleNeighbors: shownNodes.filter((n) => !n.selected).length,
     edges: edges.length,
     badges: badges.length,
     minFont: badges.length ? +Math.min(...badges.map((b) => b.font)).toFixed(2) : null,

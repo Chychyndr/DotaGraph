@@ -401,36 +401,6 @@ button:focus-visible, input:focus-visible, [role="button"]:focus-visible {
 .marker-incoming { fill: var(--incoming-strong); }
 .marker-outgoing { fill: var(--outgoing-strong); }
 
-.edge-label-layer {
-  pointer-events: none;
-}
-
-.edge-label {
-  pointer-events: none;
-  transition: opacity 140ms ease;
-}
-
-.edge-label-leader {
-  stroke-width: 1.2;
-  opacity: .9;
-  vector-effect: non-scaling-stroke;
-  pointer-events: none;
-}
-
-.edge-label rect {
-  fill: rgba(1, 4, 9, .96);
-  stroke-width: 1;
-}
-
-.edge-label text {
-  fill: var(--text);
-  font: 600 10px "Mona Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
-}
-
-.label-incoming rect { stroke: rgba(248, 81, 73, .7); }
-.label-outgoing rect { stroke: rgba(88, 166, 255, .7); }
-.edge-label-deemphasized { opacity: .25; }
-
 .hero-node {
   cursor: pointer;
   transition: opacity 150ms ease;
@@ -1101,7 +1071,7 @@ button:focus-visible, input:focus-visible, [role="button"]:focus-visible {
   stroke-linejoin: round;
 }
 
-.edge-label text, .hero-label {
+.hero-label {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }

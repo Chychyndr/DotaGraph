@@ -16,8 +16,7 @@ import {
   getHeroSpriteCell
 } from "../data/heroSprite";
 import { usePortraitAsset } from "../components/PortraitProvider";
-import { EDGE_LABEL_HEIGHT, EDGE_LABEL_WIDTH } from "./edgeLabelLayout";
-import { frameFocus, calculateOverviewCamera } from "./focusCamera";
+import { focusFloor, frameFocus, calculateOverviewCamera } from "./focusCamera";
 import {
   mergeVisibleRelationships,
   selectHoverRelationships,
@@ -114,8 +113,9 @@ export function GraphView({
       // can look as if it belongs to a different hero in the same fan.
       let best:
         { score: number; geometry: ReturnType<typeof graphGeometry>; target: CameraState } | undefined;
-      for (const minimum of [1, 1.12, 1.28, 1.45, 1.65, 1.9]) {
-        if (best && minimum <= best.target.focusScale) continue;
+      const floor = focusFloor(selectedHero, relatedHeroes, heroes);
+      for (const minimum of [floor, 0.9, 1, 1.12, 1.28, 1.45, 1.65, 1.9]) {
+        if (minimum < floor || (best && minimum <= best.target.focusScale)) continue;
         const focus = frameFocus(
           selectedHero,
           relatedHeroes,
@@ -136,10 +136,7 @@ export function GraphView({
           })
         );
         const names = [...geometry.heroLabelPlacements.values()];
-        const blocked =
-          focus.score < 0 ||
-          names.some((p) => p.crowded) ||
-          [...geometry.edgeLabelPlacements.values()].some((p) => p.crowded);
+        const blocked = focus.score < 0 || names.some((p) => p.crowded);
         if (blocked && (best || minimum < 1.9)) continue;
         const score = focus.score - names.reduce((sum, p) => sum + Math.max(0, p.gap - 30) / 32, 0);
         if (!best || score > best.score) {
@@ -297,7 +294,7 @@ export function GraphView({
   });
 
   const hoverRelationshipIds = new Set(hoverRelationships.map((r) => r.id));
-  const { projected, routes, heroLabelPlacements, edgeLabelPlacements, labelWidthFor } =
+  const { projected, routes, heroLabelPlacements, labelWidthFor, sizeScale } =
     camera === target &&
     framed.geometry &&
     (!hoveredHeroId || activeIds.has(hoveredHeroId) || selectedHeroId === hoveredHeroId)
@@ -490,8 +487,8 @@ export function GraphView({
             refX="6"
             refY="3"
             markerUnits="userSpaceOnUse"
-            markerWidth={HEAD * Math.min(1, cameraScale)}
-            markerHeight={HEAD * Math.min(1, cameraScale)}
+            markerWidth={HEAD * sizeScale}
+            markerHeight={HEAD * sizeScale}
             orient="auto-start-reverse"
           >
             <path d="M0 0 6 3 0 6Z" className="marker-incoming" />
@@ -502,8 +499,8 @@ export function GraphView({
             refX="6"
             refY="3"
             markerUnits="userSpaceOnUse"
-            markerWidth={HEAD * Math.min(1, cameraScale)}
-            markerHeight={HEAD * Math.min(1, cameraScale)}
+            markerWidth={HEAD * sizeScale}
+            markerHeight={HEAD * sizeScale}
             orient="auto-start-reverse"
           >
             <path d="M0 0 6 3 0 6Z" className="marker-outgoing" />
@@ -792,67 +789,6 @@ export function GraphView({
           </g>
         </g>
 
-        <g className="edge-label-layer" aria-hidden="true">
-          {activeRelationships.map((relationship) => {
-            const labelPlacement = edgeLabelPlacements.get(relationship.id);
-            if (!labelPlacement) return null;
-
-            const isIncoming = selectedHeroId === relationship.targetHeroId;
-            const isOutgoing = selectedHeroId === relationship.sourceHeroId;
-            const isMatchup = Boolean(
-              matchupHeroId &&
-              (relationship.sourceHeroId === matchupHeroId ||
-                relationship.targetHeroId === matchupHeroId)
-            );
-
-            return (
-              <g key={relationship.id} className="edge-label-entry">
-                {labelPlacement.leader && (
-                  <line
-                    className={[
-                      "edge-label-leader",
-                      isIncoming ? "edge-incoming" : isOutgoing ? "edge-outgoing" : "",
-                      matchupHeroId && !isMatchup ? "edge-deemphasized" : ""
-                    ]
-                      .filter(Boolean)
-                      .join(" ")}
-                    x1={labelPlacement.leader.x1}
-                    y1={labelPlacement.leader.y1}
-                    x2={labelPlacement.leader.x2}
-                    y2={labelPlacement.leader.y2}
-                  />
-                )}
-                <g
-                  className={[
-                    "edge-label",
-                    isIncoming ? "label-incoming" : isOutgoing ? "label-outgoing" : "",
-                    matchupHeroId && !isMatchup ? "edge-label-deemphasized" : ""
-                  ]
-                    .filter(Boolean)
-                    .join(" ")}
-                  transform={`translate(${labelPlacement.x} ${labelPlacement.y}) scale(${labelPlacement.scale})`}
-                  data-source-hero={relationship.sourceHeroId}
-                  data-target-hero={relationship.targetHeroId}
-                  data-label-t={labelPlacement.t.toFixed(3)}
-                  data-label-offset={labelPlacement.offset.toFixed(1)}
-                  data-label-scale={labelPlacement.scale.toFixed(2)}
-                  data-label-external={labelPlacement.leader ? "true" : "false"}
-                >
-                  <rect
-                    x={-EDGE_LABEL_WIDTH / 2}
-                    y={-EDGE_LABEL_HEIGHT / 2}
-                    width={EDGE_LABEL_WIDTH}
-                    height={EDGE_LABEL_HEIGHT}
-                    rx={EDGE_LABEL_HEIGHT / 2}
-                  />
-                  <text textAnchor="middle" dominantBaseline="central">
-                    {formatPercent(relationship.sourceWinRate)}
-                  </text>
-                </g>
-              </g>
-            );
-          })}
-        </g>
       </svg>
     </>
   );

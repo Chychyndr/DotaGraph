@@ -1,19 +1,11 @@
 import { expect, test } from "@playwright/test";
 
 interface VisualCollisionAudit {
-  badgeHeroLabel: string[];
   activeEdgeForeignPortrait: string[];
-  badgeDimmedPortrait: string[];
 }
 
 const scanVisualCollisions = async (page: import("@playwright/test").Page) =>
   page.evaluate<VisualCollisionAudit>(() => {
-    const overlap = (a: DOMRect, b: DOMRect, tolerance = 1) =>
-      a.left < b.right - tolerance &&
-      a.right > b.left + tolerance &&
-      a.top < b.bottom - tolerance &&
-      a.bottom > b.top + tolerance;
-
     const distanceToSegment = (
       px: number,
       py: number,
@@ -35,26 +27,6 @@ const scanVisualCollisions = async (page: import("@playwright/test").Page) =>
       const y = y1 + dy * t;
       return Math.hypot(px - x, py - y);
     };
-
-    const badgeHeroLabel: string[] = [];
-    const badges = Array.from(
-      document.querySelectorAll<SVGGElement>(".edge-label")
-    );
-    const heroLabels = Array.from(
-      document.querySelectorAll<SVGGElement>(".hero-label-group")
-    );
-
-    for (const badge of badges) {
-      const badgeRect = badge.getBoundingClientRect();
-      const source = badge.dataset.sourceHero ?? "unknown";
-      const target = badge.dataset.targetHero ?? "unknown";
-
-      for (const label of heroLabels) {
-        const hero = label.dataset.heroLabel ?? "unknown";
-        if (!overlap(badgeRect, label.getBoundingClientRect())) continue;
-        badgeHeroLabel.push(`${source}->${target} overlaps label:${hero}`);
-      }
-    }
 
     const activeEdgeForeignPortrait: string[] = [];
     const activeNodes = Array.from(
@@ -133,64 +105,25 @@ const scanVisualCollisions = async (page: import("@playwright/test").Page) =>
       }
     }
 
-    const badgeDimmedPortrait: string[] = [];
-    const dimmedNodes = Array.from(
-      document.querySelectorAll<SVGGElement>(".hero-node.hero-dimmed")
-    );
-
-    for (const badge of badges) {
-      const badgeRect = badge.getBoundingClientRect();
-      const source = badge.dataset.sourceHero ?? "unknown";
-      const target = badge.dataset.targetHero ?? "unknown";
-
-      for (const node of dimmedNodes) {
-        const portrait = node.querySelector<SVGCircleElement>(".hero-portrait-node");
-        if (!portrait || !overlap(badgeRect, portrait.getBoundingClientRect())) {
-          continue;
-        }
-
-        badgeDimmedPortrait.push(
-          `${source}->${target} overlaps dimmed:${node.id.replace(
-            "graph-hero-",
-            ""
-          )}`
-        );
-      }
-    }
-
     const uniqueSorted = (values: string[]) => [...new Set(values)].sort();
 
     return {
-      badgeHeroLabel: uniqueSorted(badgeHeroLabel),
       activeEdgeForeignPortrait: uniqueSorted(activeEdgeForeignPortrait),
-      badgeDimmedPortrait: uniqueSorted(badgeDimmedPortrait)
     };
   });
 
 const knownCollisionBaseline: Record<string, VisualCollisionAudit> = {
-  // #54 badge ↔ hero-name, #55 edge ↔ unrelated active portrait,
-  // #56 badge ↔ dimmed portrait. Keep every exception exact: generated-data
-  // changes must fail CI when they add, remove, or move a collision so the
-  // geometry change receives an explicit visual review.
   viper: {
-    badgeHeroLabel: [],
     activeEdgeForeignPortrait: [],
-    badgeDimmedPortrait: []
   },
   spectre: {
-    badgeHeroLabel: [],
     activeEdgeForeignPortrait: [],
-    badgeDimmedPortrait: []
   },
   rubick: {
-    badgeHeroLabel: [],
     activeEdgeForeignPortrait: [],
-    badgeDimmedPortrait: []
   },
   "dark-willow": {
-    badgeHeroLabel: [],
     activeEdgeForeignPortrait: [],
-    badgeDimmedPortrait: []
   }
 };
 

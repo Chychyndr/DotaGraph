@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- Frame the selected hero above or beside the summary, separate arrows and percentages, and support pinch zoom on the same roster graph.
+- Frame more related portraits around the selected hero, keep matchup rates in the cards and support pinch zoom on the same roster graph. Check the full roster for visual collisions in CI.
 
 - Start hero search by typing outside the search field.
 

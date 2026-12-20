@@ -7,7 +7,7 @@
 main{max-width:1800px;margin:auto;padding:16px} h1{font-size:20px;margin:0}h2{font-size:16px}
 nav,header{display:flex;flex-wrap:wrap;gap:12px;align-items:center}header{justify-content:space-between}
 select,button{padding:9px;color:inherit;background:#161b22;border:1px solid #495563;border-radius:5px;font:inherit;max-width:100%}
-section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(450px,100%),1fr));gap:16px}
 img{display:block;max-width:100%;margin:auto}a{color:#79c0ff}p,summary{color:#c9d1d9}summary,button{cursor:pointer}
 details{overflow-wrap:anywhere}article{min-width:0}strong{color:#ffab70}label{display:grid;gap:3px}
 @media(max-width:740px){section{grid-template-columns:1fr}}
@@ -20,14 +20,16 @@ details{overflow-wrap:anywhere}article{min-width:0}strong{color:#ffab70}label{di
 <p><button id="prev">Previous</button> <button id="next">Next</button> <span id="counter"></span></p>
 <section></section></main>
 <script>
-const {matrix,summary,rows}=/*DATA*/;
+const {matrix,summary,rows,patch,generatedAt}=/*DATA*/;
+const phases=Object.keys(summary);
 const get=id=>document.getElementById(id);
-get('summary').textContent=matrix.ids.length+' heroes × '+matrix.sizes.length+' viewports · Chromium '+matrix.version+
-  ' · States with geometry flags dropped from '+summary.before.flagged+' to '+summary.after.flagged+
-  '. Open either image for the original resolution. Distant endpoints and review notes are listed separately.';
+if(summary.pr)get('phase').add(new Option('pr','pr'));
+get('summary').textContent='Patch '+patch+' · '+generatedAt+' · '+matrix.ids.length+' heroes × '+matrix.sizes.length+' viewports · Chromium '+matrix.version+
+  ' · States with geometry flags changed from '+summary.before.flagged+' to '+summary.after.flagged+
+  '. Open an image for the original resolution. Distant endpoints and review notes are listed separately.';
 function options(id,values){const el=get(id);for(const v of values)el.add(new Option(v,v))}
 options('hero',['All',...matrix.ids.sort()]);options('size',['All',...matrix.sizes]);
-options('kind',['All','Any defect','Remote endpoint','Review',...new Set(['before','after'].flatMap(p=>Object.keys(summary[p].defects).concat(Object.keys(summary[p].review))))]);
+options('kind',['All','Any defect','Remote endpoint','Review',...new Set(phases.flatMap(p=>Object.keys(summary[p].defects).concat(Object.keys(summary[p].review))))]);
 let index=0;
 function show(){
   const kind=get('kind').value;
@@ -42,12 +44,12 @@ function show(){
   index=(index+matches.length)%matches.length;
   const row=matches[index];
   get('counter').textContent=(index+1)+' / '+matches.length+' · '+row.hero+' · '+row.size;
-  for(const phase of ['before','after']){
+  for(const phase of phases){
     const r=row[phase],article=document.createElement('article');
     const key=phase+'/'+row.size+'/'+row.hero;
     article.innerHTML='<h2></h2><p></p><a><img></a><details><summary></summary><div></div></details>';
-    article.querySelector('h2').textContent=phase==='before'?'Before':'After';
-    article.querySelector('p').textContent=r.diameter+' px selected · '+r.visibleNeighbors+' neighbors · '+r.badges+'/'+r.edges+' rates · '+r.defects.length+' flags';
+    article.querySelector('h2').textContent=({before:'Main',pr:'Original PR',after:'Final'})[phase];
+    article.querySelector('p').textContent=r.diameter+' px selected · '+r.visibleNeighbors+' neighbors · '+r.visibleHeads+'/'+r.edges+' visible arrowheads · '+r.crossings+' crossings · '+r.defects.length+' flags';
     article.querySelector('a').href=article.querySelector('img').src=key+'.jpg';
     article.querySelector('img').alt=phase+' '+row.hero+' '+row.size;
     article.querySelector('summary').textContent=r.remote.length+' remote endpoints · '+r.review.length+' review notes · '+r.defects.length+' geometry flags';

@@ -1,7 +1,6 @@
 import type { Hero, MatchupRelationship } from "../domain/types";
-import type { Frame } from "./focusCamera";
+import { focusFloor, type Frame } from "./focusCamera";
 import { layoutHeroLabels } from "./heroLabelLayout";
-import { layoutSourceAnchoredEdgeLabels } from "./edgeLabelLayout";
 import { fanPorts, routeFromPort, toward, HEAD, type EdgeRoute, routeSegments } from "./edgeRouting";
 
 const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(x, hi));
@@ -81,13 +80,16 @@ export function graphGeometry(
   const activeIds = new Set(
     activeRelationships.flatMap((edge) => [edge.sourceHeroId, edge.targetHeroId])
   );
-  const sizeScale = Math.min(1, cameraScale);
-  const selectedRadius = clamp(cameraScale * 23, 26, 38);
+  const floor = selectedHero
+    ? focusFloor(selectedHero, heroes.filter((hero) => activeIds.has(hero.id)), heroes)
+    : 1;
+  const sizeScale = Math.min(1, cameraScale / floor);
+  const selectedRadius = clamp(cameraScale * 23, 24.5, 38);
   const radiusFor = (id: string) => {
     if (!selectedHero) return (id === hoveredHeroId ? 18 : 14) * cameraScale;
     if (selectedHeroId === id) return selectedRadius * sizeScale;
-    if (activeIds.has(id)) return clamp(cameraScale * 13, 14, 21) * sizeScale;
-    return clamp(cameraScale * 10, 9, 17) * sizeScale;
+    if (activeIds.has(id)) return clamp(cameraScale * 14, 13.5, 22) * sizeScale;
+    return clamp(cameraScale * 8, 6, 17) * sizeScale;
   };
   const nodes = heroes.map((hero) => {
     const r = radiusFor(hero.id);
@@ -134,26 +136,10 @@ export function graphGeometry(
       route.points = route.points.map((p) => ({ x: p.x * sizeScale, y: p.y * sizeScale }));
       routes.set(edge.id, route);
       const tip = route.points.at(-1)!;
-      const base = toward(tip, route.points.at(-2)!, HEAD);
+      const base = toward(tip, route.points.at(-2)!, HEAD * sizeScale);
       arrowheads.push({ id: edge.id, ...base, radius: 5 }, { id: edge.id, ...tip, radius: 4 });
     }
   }
-  const edgeLabelPlacements = layoutSourceAnchoredEdgeLabels(
-    activeRelationships.map((edge) => {
-      const segments = routeSegments(routes.get(edge.id)!);
-      return {
-        id: edge.id,
-        segment: segments[0],
-        segments,
-        preferredT: edge.sourceHeroId === selectedHeroId ? 0.46 : 0.34,
-        source: projected.get(edge.sourceHeroId)
-      };
-    }),
-    nodes,
-    nodes.map((n) => ({ ...n, width: n.r * 2, height: n.r * 2 })),
-    { bounds: frame, fixedSize: true, markers: arrowheads }
-  );
-  const badges = [...edgeLabelPlacements.values()];
   const segments = [...routes.values()].flatMap(routeSegments);
 
   const labelHeroes = heroes
@@ -178,11 +164,11 @@ export function graphGeometry(
           : undefined;
       return [{ ...n, width: labelWidthFor(hero), height: 20, preferredAngle, wrapped }];
     }),
-    [...segments, ...badges.flatMap((b) => (b.leader ? [b.leader] : []))],
+    segments,
     [...nodes, ...arrowheads],
     { minX: frame.left, maxX: frame.right, minY: frame.top, maxY: frame.bottom },
-    badges.map((b) => ({ left: b.x - 24, right: b.x + 24, top: b.y - 10, bottom: b.y + 10 }))
+    Boolean(selectedHero)
   );
 
-  return { projected, routes, heroLabelPlacements, edgeLabelPlacements, labelWidthFor };
+  return { projected, routes, heroLabelPlacements, labelWidthFor, sizeScale };
 }

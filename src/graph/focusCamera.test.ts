@@ -107,3 +107,12 @@ it("keeps a distant left neighbor clear of an overlay or completely off stage", 
     expect(x < -25 || x > panel.left + 25 || y < -25 || y > panel.bottom + 25).toBe(true);
   }
 });
+
+it("fits a distant pair above the card by shifting the camera and zooming out", () => {
+  const partner = { x: 260, y: 0 };
+  const frame = { left: 0, top: 0, right: 320, bottom: 230 };
+  const focus = frameFocus({ x: 0, y: 0 }, [partner], frame, partner);
+  expect(focus.scale).toBeLessThan(1);
+  expect(focus.x).toBeGreaterThanOrEqual(48);
+  expect(focus.x + partner.x * focus.scale).toBeLessThanOrEqual(frame.right - 20);
+});
