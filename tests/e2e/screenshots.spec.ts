@@ -134,7 +134,7 @@ test("capture one-graph hover state", async ({ page }) => {
   await page.screenshot({ path: `${output}/hover-viper.png`, fullPage: true });
 });
 
-test("capture settled Spectre focus badge rendering", async ({ page }) => {
+test("capture settled Spectre focus rendering", async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto("/?hero=spectre", { waitUntil: "networkidle" });
   await expect(page.getByLabel("Spectre counter summary")).toBeVisible();
@@ -149,20 +149,20 @@ test("capture dense Dragon Knight and Rubick focus geometry", async ({ page }) =
     await page.goto(`/?hero=${heroId}`, { waitUntil: "networkidle" });
     await page.waitForTimeout(520);
     await page.screenshot({
-      path: `${output}/focus-${heroId}-edge-labels.png`,
+      path: `${output}/focus-${heroId}-hero-names.png`,
       fullPage: true
     });
   }
 });
 
-test("capture reported attached-badge regression cases", async ({ page }) => {
+test("capture reported short-route regression cases", async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
 
   for (const heroId of ["ancient-apparition", "spirit-breaker", "chen"]) {
     await page.goto(`/?hero=${heroId}`, { waitUntil: "networkidle" });
     await page.waitForTimeout(520);
     await page.screenshot({
-      path: `${output}/focus-${heroId}-attached-badges.png`,
+      path: `${output}/focus-${heroId}-short-routes.png`,
       fullPage: true
     });
   }
@@ -188,6 +188,8 @@ test("capture mobile Focus and Matchup states", async ({ page }) => {
   await expect(page.getByLabel("Viper counter summary")).toBeVisible();
   await page.screenshot({ path: `${output}/mobile-focus-viper.png`, fullPage: true });
 
+  await page.getByRole("button", { name: "Show matchups" }).click();
+  await page.screenshot({path: `${output}/mobile-focus-expanded.png`});
   const firstRelationship = page.locator(".relation-row").first();
   await expect(firstRelationship).toBeVisible();
   await firstRelationship.click();

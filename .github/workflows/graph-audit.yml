@@ -1,0 +1,70 @@
+name: Graph geometry
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "index.html"
+      - "pipeline/dotagraph_pipeline/layout.py"
+      - "pipeline/dotagraph_pipeline/generate_current_bundle.py"
+      - "scripts/generate-hero-atlas.mjs"
+      - "scripts/graph-audit/**"
+      - ".github/workflows/graph-audit.yml"
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: Base revision with the same roster and matchup snapshot
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: geometry-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  compare:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha || inputs.baseline }}
+          path: base
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+      - run: npm ci
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "true"
+      - name: Read patch for portrait cache
+        id: portraits
+        run: node -e "require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, 'patch=' + require('./public/data/current-matchups.json').patch + '\n')"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            public/assets/heroes-atlas.webp
+            public/assets/heroes-atlas.manifest.json
+          key: hero-atlas-${{ steps.portraits.outputs.patch }}-${{ hashFiles('src/data/heroAtlasGeometry.json', 'src/data/heroCatalog.json', 'scripts/generate-hero-atlas.mjs') }}
+      - name: Build both renderers with identical assets and locked packages
+        run: |
+          cp public/data/current-matchups.json base/public/data/
+          cp src/data/heroCatalog.json base/src/data/
+          npm run build
+          mkdir -p base/public/assets
+          cp public/assets/heroes-atlas.* base/public/assets/
+          npm --prefix base ci --ignore-scripts
+          npm --prefix base run build
+      - run: npx playwright install --with-deps chromium firefox webkit
+      - name: Capture the full roster
+        run: |
+          node scripts/graph-audit/capture.mjs before base/dist
+          node scripts/graph-audit/capture.mjs after dist
+          node scripts/graph-audit/report.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: dotagraph-geometry
+          path: artifacts/geometry
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Verify responsive interactions
+        run: npx playwright test responsive-graph --browser=all

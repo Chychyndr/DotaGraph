@@ -26,13 +26,13 @@ https://www.figma.com/design/rydgq1wV8C0hlVb5n7Ohws/DotaGraph-Design?node-id=1-2
 
 Approximate portrait sizes:
 - default: 28 px;
-- active relationship: 28 px;
-- selected: 28 px with a stronger gold ring;
+- active relationship: 27–44 CSS px in settled Focus;
+- selected: 49–76 CSS px with a gold ring in settled Focus;
 - hover may grow to about 36 px.
 
-Focus preserves the Overview portrait footprint so highlighting relationships never forces a second layout.
+Scale portraits independently while keeping their centers at the same world coordinates.
 
-The stable hero field should use the graph canvas generously. Keep the topology recognizable, but avoid compressing the full roster into a dense central knot when there is unused viewport space. Portrait size stays constant; breathing room comes from the committed node coordinates and camera framing.
+Overview fits the full hero field. In Focus, preserve readable portraits and text even if distant links must continue off screen.
 
 ## Interaction
 
@@ -40,7 +40,7 @@ Overview keeps the whole graph as a weak spiderweb.
 
 Hover reveals only local context and never relayouts the graph.
 
-Focus preserves the exact Overview graph layout. All heroes remain at their committed positions; unrelated heroes become subdued, while incoming and outgoing relationships and their endpoint heroes are emphasized in place. Focus must never construct or overlay a second arrangement of the same heroes. On desktop the Overview camera keeps the same scale and anchor when a hero is selected; the graph may translate slightly to make room for the HeroCard. Compact viewports may reframe the same graph only when needed to keep the selected hero usable with the context card.
+Focus keeps every hero at its committed position and dims unrelated heroes. Frame the selected hero and as many neighbors as fit in the measured space around the card and notices. A narrow portrait screen starts with the summary collapsed. The full list remains available through Show matchups.
 
 Selecting or leaving a hero moves the camera with a short eased transition. Manual drag or wheel input immediately takes control and cancels that camera animation.
 
@@ -52,7 +52,7 @@ Matchup keeps the graph visible, emphasizes one pair, and changes the compact ca
 
 The percentage belongs to the source hero of the arrow.
 
-The accepted current behavior is source-anchored, collision-aware placement on the active edge itself. Labels normally stay on the source half of the edge; when the selected hero is the source, the badge may sit farther down that half so dense outgoing fans remain readable. On short fixed-layout edges, the badge may scale down to stay on the line without covering a portrait. If the gap is still physically too short, the full badge moves onto a short collinear continuation of that same relationship. Source-side continuation is preferred; target-side continuation is allowed when the source-side ray conflicts with another active relationship or badge. Hero names use collision-aware placement outside active relationship paths and render on an opaque canvas backing.
+Show matchup percentages only in HeroCard and MatchupCard. Keep the routes clear of numbers and connectors. Place names outside active paths with the existing opaque canvas backing.
 
 ## Product chrome decisions
 

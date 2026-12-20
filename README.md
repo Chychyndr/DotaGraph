@@ -57,7 +57,7 @@ For the detected current patch:
 - headline scope is Ancient+ using `avg_rank_tier >= 60`, ranked all-draft matches;
 - matchup details can show a separate OpenDota Immortal subset using `avg_rank_tier >= 80` when matches are available;
 - a hero pair needs at least 500 qualifying matches;
-- graph percentages use the raw source-hero Ancient+ matchup win rate;
+- matchup percentages in the cards use the raw source-hero Ancient+ matchup win rate;
 - matchup cards compare Ancient and Divine+ win rates side by side, with separate match counts;
 - counter ordering uses the documented baseline-adjusted one-sided 95% lower confidence bound;
 - the same eligible relationships drive deterministic offline graph geometry;

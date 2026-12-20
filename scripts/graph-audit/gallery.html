@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DotaGraph · Focus comparison</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0d1117;color:#f0f6fc;font:15px/1.5 system-ui}
+main{max-width:1800px;margin:auto;padding:16px} h1{font-size:20px;margin:0}h2{font-size:16px}
+nav,header{display:flex;flex-wrap:wrap;gap:12px;align-items:center}header{justify-content:space-between}
+select,button{padding:9px;color:inherit;background:#161b22;border:1px solid #495563;border-radius:5px;font:inherit;max-width:100%}
+section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(450px,100%),1fr));gap:16px}
+img{display:block;max-width:100%;margin:auto}a{color:#79c0ff}p,summary{color:#c9d1d9}summary,button{cursor:pointer}
+details{overflow-wrap:anywhere}article{min-width:0}strong{color:#ffab70}label{display:grid;gap:3px}
+@media(max-width:740px){section{grid-template-columns:1fr}}
+</style>
+<main><header><h1>DotaGraph · Focus comparison</h1><a href="metrics.json">Machine-readable results</a></header>
+<p id="summary"></p>
+<nav><label>Hero<select id="hero"></select></label><label>Viewport<select id="size"></select></label>
+<label>Revision<select id="phase"><option>after</option><option>before</option></select></label>
+<label>Finding<select id="kind"></select></label></nav>
+<p><button id="prev">Previous</button> <button id="next">Next</button> <span id="counter"></span></p>
+<section></section></main>
+<script>
+const {matrix,summary,rows,patch,generatedAt}=/*DATA*/;
+const phases=Object.keys(summary);
+const get=id=>document.getElementById(id);
+if(summary.pr)get('phase').add(new Option('pr','pr'));
+get('summary').textContent='Patch '+patch+' · '+generatedAt+' · '+matrix.ids.length+' heroes × '+matrix.sizes.length+' viewports · Chromium '+matrix.version+
+  ' · States with geometry flags changed from '+summary.before.flagged+' to '+summary.after.flagged+
+  '. Open an image for the original resolution. Distant endpoints and review notes are listed separately.';
+function options(id,values){const el=get(id);for(const v of values)el.add(new Option(v,v))}
+options('hero',['All',...matrix.ids.sort()]);options('size',['All',...matrix.sizes]);
+options('kind',['All','Any defect','Remote endpoint','Review',...new Set(phases.flatMap(p=>Object.keys(summary[p].defects).concat(Object.keys(summary[p].review))))]);
+let index=0;
+function show(){
+  const kind=get('kind').value;
+  const matches=rows.filter(row=>{
+    const r=row[get('phase').value];
+    return ['size','hero'].every(key=>get(key).value==='All'||get(key).value===row[key]) &&
+      (kind==='All'||kind==='Any defect'&&r.defects.length||kind==='Review'&&r.review.length||
+       kind==='Remote endpoint'&&r.remote.length||[...r.defects,...r.review].some(f=>f.kind===kind));
+  });
+  const panel=document.querySelector('section'); panel.replaceChildren();
+  if(!matches.length){get('counter').textContent='No matches';return}
+  index=(index+matches.length)%matches.length;
+  const row=matches[index];
+  get('counter').textContent=(index+1)+' / '+matches.length+' · '+row.hero+' · '+row.size;
+  for(const phase of phases){
+    const r=row[phase],article=document.createElement('article');
+    const key=phase+'/'+row.size+'/'+row.hero;
+    article.innerHTML='<h2></h2><p></p><a><img></a><details><summary></summary><div></div></details>';
+    article.querySelector('h2').textContent=({before:'Main',pr:'Original PR',after:'Final'})[phase];
+    article.querySelector('p').textContent=r.diameter+' px selected · '+r.visibleNeighbors+' neighbors · '+r.visibleHeads+'/'+r.edges+' visible arrowheads · '+r.crossings+' crossings · '+r.defects.length+' flags';
+    article.querySelector('a').href=article.querySelector('img').src=key+'.jpg';
+    article.querySelector('img').alt=phase+' '+row.hero+' '+row.size;
+    article.querySelector('summary').textContent=r.remote.length+' remote endpoints · '+r.review.length+' review notes · '+r.defects.length+' geometry flags';
+    article.querySelector('details').open=!!r.defects.length;
+    article.querySelector('div').textContent=[...r.defects,...r.review].map(f=>f.kind+' ('+f.id+')').concat(r.remote.map(id=>'Off screen ('+id+')')).join(' · ');
+    panel.append(article);
+  }
+}
+for(const el of document.querySelectorAll('select'))el.onchange=()=>{index=0;show()};
+get('prev').onclick=()=>{index--;show()};get('next').onclick=()=>{index++;show()};show();
+</script></html>

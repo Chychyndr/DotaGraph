@@ -24,8 +24,8 @@
 
 ## Focus
 
-- Desktop Focus keeps the Overview camera scale and anchor; selecting a hero may translate the same graph slightly to make room for HeroCard, but does not recenter or rezoom it.
-- Compact Focus may reframe the same committed graph coordinates to keep the selected hero usable above the context card.
+- Focus reframes the same graph with a larger selected portrait. Links may continue beyond the usable viewport. Pan, zoom or open the summary to follow them.
+- Compact portrait layouts reserve the measured summary height and offer Show matchups and Hide matchups.
 - No viewport mode creates a second focus topology.
 - Gold ring.
 - The same Overview hero nodes remain visible at the same committed coordinates.
@@ -35,8 +35,8 @@
 - Up to five outgoing relationships in cyan.
 - Hero names sit outside active relationship paths, stay clear of the desktop HeroCard, and have an opaque canvas backing so edges cannot visually cut through the text.
 - Tiny arrowheads clarify direction.
-- Win-rate pills remain attached to their relationship line whenever the fixed geometry has enough room. A cramped edge may use a smaller pill or a short collinear continuation. The source side is preferred; the target side is allowed when the source-side ray would conflict with another active relationship or badge.
-- Win-rate pills must not overlap any visible hero-name label or visible hero portrait.
+- HeroCard lists the source win rate for every active arrow, including remote endpoints. Use Show matchups on compact screens. MatchupCard shows the selected pair’s evidence.
+- The graph displays names and directed arrows without percentage badges or leaders.
 - Active relationship lines must not cross unrelated active hero portraits; blocked straight segments must use deterministic collision-free routing.
 - Focus never creates a second node arrangement or moves heroes into a separate ring/arc layout.
 - The HeroCard section headings do not show “x/5” counters.
@@ -76,8 +76,8 @@
 ## Responsive behavior
 
 - The app uses the dynamic viewport height so mobile browser chrome does not create hidden overflow.
-- At compact widths, the graph fills the available stage instead of shrinking the complete 1200×760 canvas into an unreadable thumbnail.
-- Focused heroes are shifted above the context card on compact screens.
+- Overview fits the entire roster on compact screens. Pinch to zoom around the two-finger midpoint.
+- Selection and orientation changes frame the selected hero in the available graph area.
 - Search results and context cards scroll internally and stay inside the viewport.
 - Safe-area insets are respected at the top and bottom.
 - The layout is browser-tested at 320×568, 390×844, 768×1024, and the supported desktop sizes.

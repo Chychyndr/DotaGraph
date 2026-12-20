@@ -67,7 +67,7 @@ If there are no reliable relationships in a direction, show an intentional empty
 
 ## Displayed statistic vs ranking statistic
 
-The normal user-facing percentage on an edge is source-hero matchup win rate.
+Each matchup percentage in HeroCard and MatchupCard is the source hero’s win rate.
 
 Example: A -> B with 55.4% means A has a 55.4% win rate against B in the stated scope.
 
@@ -183,11 +183,7 @@ Arrowheads:
 - readable;
 - never visually dominant.
 
-Win-rate label:
-- must visually belong to the source hero;
-- preferred placement is nearer the source end of the edge;
-- use tabular numerals;
-- do not cover portraits or arrowheads.
+Show matchup rates in HeroCard and MatchupCard only. Identify the source hero and use tabular numerals. Keep graph paths free of percentages and connectors.
 
 Background graph:
 - remains visible in Overview, Hover, and Focus as the same graph context;
@@ -299,7 +295,7 @@ The overview must not randomly reorganize on every page load.
 
 Prefer deterministic/precomputed positions, seeded layout, or cached stable positions generated as part of the data build.
 
-Hover and Focus must not relayout the graph. Hero coordinates are the committed Overview coordinates in every interaction state. On desktop, hero selection keeps the Overview camera scale and anchor; a small translation may make room for the HeroCard, but selection must not recenter or rezoom around a new focus layout. Compact viewports may reframe the same graph when needed for the card.
+Hover and Focus must keep the same committed coordinates. Selection may pan and zoom the camera to frame the selected hero and its relationships in the measured space beside or above the card. Preserve the independent portrait hierarchy at every size.
 
 ## URL state
 
@@ -429,7 +425,7 @@ Owner approval recorded on 2026-09-19 establishes OpenDota, STRATZ, DOTABUFF, an
 
 ## Aggregation
 
-The graph headline remains the current OpenDota observation. Cross-source aggregation is allowed only in detailed evidence views and must not change headline ranking or the graph percentage.
+The graph headline remains the current OpenDota observation. Cross-source aggregation is allowed only in detailed evidence views and must not change headline ranking or the matchup percentage.
 
 Preserve every observation by source. Sample size is source-observation-local and provider counts are never summed merely because scopes appear compatible.
 

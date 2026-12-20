@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { HeroCard } from "./components/HeroCard";
 import { MatchupCard } from "./components/MatchupCard";
 import { usePortraitAsset } from "./components/PortraitProvider";
@@ -157,7 +158,9 @@ function ReadyApp({ data }: { data: DatasetBundle }) {
         ? document.getElementById(returnRowId.current)
         : null;
       const selectedNode = document.getElementById(`graph-hero-${selectedHeroId}`);
-      (row ?? selectedNode)?.focus();
+      const toggle = document.querySelector<HTMLElement>(".summary-toggle");
+      const fallback = toggle?.offsetWidth ? toggle : selectedNode;
+      (row?.getClientRects().length ? row : fallback)?.focus();
       returnRowId.current = null;
     }
     pendingCardFocus.current = null;
@@ -187,8 +190,19 @@ function ReadyApp({ data }: { data: DatasetBundle }) {
   }, [closeMatchup, matchupHeroId, selectedHeroId]);
 
   const selectHero = (heroId: string) => {
-    setSelectedHeroId(heroId);
-    closeMatchup(false);
+    const select = () => {
+      setSelectedHeroId(heroId);
+      closeMatchup(false);
+    };
+    // A distant hero's fan may be entirely outside the current camera.
+    // Blend the two complete frames instead of routing through a clipped fan.
+    if (selectedHeroId && selectedHeroId !== heroId &&
+        typeof document.startViewTransition === "function" &&
+        !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      document.startViewTransition(() => flushSync(select));
+    } else {
+      select();
+    }
   };
 
   const reset = () => {
@@ -240,6 +254,7 @@ function ReadyApp({ data }: { data: DatasetBundle }) {
         </div>
 
         <GraphView
+          notices={metadata.freshness.status === "stale" || portraitAsset.status === "failed"}
           heroes={heroes}
           relationships={visibleRelationships}
           selectedHeroId={selectedHeroId}
@@ -264,6 +279,7 @@ function ReadyApp({ data }: { data: DatasetBundle }) {
 
         {selectedHero && !matchup && (
           <HeroCard
+            key={selectedHero.id}
             hero={selectedHero}
             incoming={selectedRelations.incoming}
             outgoing={selectedRelations.outgoing}

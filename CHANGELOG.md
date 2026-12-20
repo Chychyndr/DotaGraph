@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Frame more related portraits around the selected hero, keep matchup rates in the cards and support pinch zoom on the same roster graph. Check the full roster for visual collisions in CI.
+
 - Start hero search by typing outside the search field.
 
 - Continue Immortal discovery past unresolved whole-second cohorts, retry them separately, report progress, and retain only correctly scoped evidence.

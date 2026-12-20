@@ -4,9 +4,9 @@
 
 The current implementation uses React + TypeScript + Vite with a deterministic SVG graph renderer.
 
-SVG is deliberately used because the full hero graph remains small enough for deterministic DOM rendering while custom portrait nodes, arrowheads, edge labels, keyboard focus, and accessibility remain straightforward.
+SVG is deliberately used because the full hero graph remains small enough for deterministic DOM rendering while custom portrait nodes, arrowheads, hero names, keyboard focus, and accessibility remain straightforward.
 
-The domain model and relationship selection logic are independent from the renderer. A Sigma.js + Graphology spike was completed and the project chose to keep the deterministic SVG renderer for the current graph because it is smaller and better aligned with source-owned label layout, DOM accessibility, and deterministic testing. A future renderer change remains possible if graph scale materially changes.
+The domain model and relationship selection logic are independent from the renderer. A Sigma.js + Graphology spike was completed and the project chose to keep the deterministic SVG renderer for the current graph because it is smaller and better aligned with portrait and name placement, DOM accessibility, and deterministic testing. A future renderer change remains possible if graph scale materially changes.
 
 See `docs/adr/0001-graph-renderer.md`.
 
@@ -33,10 +33,10 @@ The layout build:
 - runs a deterministic force-directed solver;
 - pulls low-degree heroes toward the centroid of their real affinity neighbors so they do not become detached hull islands;
 - performs deterministic collision relaxation with a 58 px minimum center distance;
-- applies a final uniform presentation-spread pass, capped at 1.18×, so the stable topology uses more of the 1200×760 graph canvas without changing relative angles;
-- writes fixed coordinates plus spacing, isolation, and edge-distance quality metrics.
+- applies a uniform spread capped at 1.18×, then relaxes the dense regions toward a 74-unit gap with a roster-density cap;
+- swaps connected heroes between slots to shorten the union of visible incoming and outgoing links. A pair shown in both lists carries twice the weight. The objective adds a quadratic penalty for long links. The pipeline records distance metrics for this union and keeps the seed affinity coverage counts.
 
-The browser never runs a force simulation. Overview, Hover, Focus, and Matchup all use the same committed stable hero coordinates after that spread pass. Desktop Focus keeps the Overview camera scale and anchor as well as the node positions; it may apply only a small translation to make room for the context card. Compact Focus may reframe that same coordinate system for the context card. No interaction state derives a second set of node positions.
+All interactions use one set of committed positions. [Graph verification](GRAPH_VERIFICATION.md) describes the camera search, screen geometry and reproducible comparison.
 
 The SVG renderer keeps display density separate from the full production relationship corpus. Overview renders a sparse deterministic backbone. Focus keeps that backbone as low-contrast context and adds the selected hero's real active edges (up to five incoming and five outgoing), while unrelated heroes are dimmed in place. This preserves one continuous graph throughout the interaction without changing counter semantics.
 
