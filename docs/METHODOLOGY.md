@@ -261,11 +261,14 @@ STRATZ must confirm rank 80, bracket 8, the exact game version,
 ranked All Draft, a completed result, and ten unique heroes in two teams of five.
 The latest two hours remain outside collection to allow provider indexing.
 
-Each refresh processes up to 600 historical candidates. If the contiguous
-history ends more than 36 hours behind the headline, a separate query takes
-up to 240 candidates starting three hours before the latest settled UTC
-midnight, clipped to the patch boundary. Both daily refreshes revisit the
-cohort. Only indexed and verified matches contribute. Missing results are
+Each refresh scans up to 600 new historical candidates and retries up to
+16 unresolved whole seconds within the request budget. If the contiguous
+history ends more than 36 hours behind the headline or contains unresolved
+seconds, a separate query takes up to 600 candidates from a three-hour
+window starting 18 hours before the last settled three-hour UTC boundary.
+Clipping to the patch start keeps new releases isolated. This gives STRATZ
+additional time to index matches while keeping evidence within 36 hours.
+Only indexed and verified matches contribute. Missing results are
 reported separately and remain uncached for retry. The sample has no cursor.
 Transport, quota and authorization errors stop the sample. Only this dated sample can supply fresh detail observations
 during backfill. Its counts never advance or add to the historical checkpoint.

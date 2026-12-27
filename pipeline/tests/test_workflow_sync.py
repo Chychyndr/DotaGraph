@@ -65,6 +65,13 @@ class WorkflowSynchronizationTests(unittest.TestCase):
         self.assertIn("python -m unittest discover -s pipeline/tests -v", validation)
         self.assertNotIn("DOTAGRAPH_SKIP_SNAPSHOT_TEST", validation)
 
+    def test_only_validated_refreshes_can_open_a_pr(self):
+        self.assertLess(self.update.index('gh run watch "$RUN_ID"'), self.update.index("gh pr create"))
+        self.assertLess(self.update.index("--check-scope"), self.update.index("gh pr create"))
+        self.assertIn("steps.merge.outputs.pr_url", self.update)
+        self.assertIn('gh pr close "$PR_URL"', self.update)
+        self.assertIn("DOTAGRAPH_INTERVAL_CACHE: artifacts/opendota", self.update)
+
     def test_refresh_ci_and_merge_are_pinned_to_the_published_sha(self) -> None:
         self.assertIn('echo "sha=$(git rev-parse HEAD)"', self.update)
         self.assertIn("REFRESH_SHA: ${{ steps.publish.outputs.sha }}", self.update)

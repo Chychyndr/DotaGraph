@@ -18,6 +18,7 @@ from .config import (
     PATCH_REGISTRY_URL, PatchScope, generation_end_epoch,
     VALVE_PATCH_LIST_URL, resolve_release_scope, scope_from_snapshot,
 )
+from .interval_cache import DAY, settled_rows
 from .layout import (
     WeightedEdge,
     compute_layout,
@@ -120,8 +121,9 @@ def _request_json(
                 raise RuntimeError("Provider requested a later retry; refresh left unchanged") from None
             if exc.code != 429 and not explorer_busy and not 500 <= exc.code < 600:
                 raise last_error from None
-        except (ValueError, UnicodeError):
-            raise RuntimeError("Provider returned invalid JSON") from None
+        except ValueError:
+            last_error = RuntimeError("Provider returned invalid JSON")
+            log_event(logger, "http_invalid_json", level=logging.WARNING, attempt=attempt)
         except (URLError, TimeoutError, ConnectionError) as exc:
             last_error = RuntimeError("timeout" if isinstance(exc, TimeoutError) or _is_timeout(str(exc)) else type(exc).__name__)
             log_event(
@@ -199,6 +201,7 @@ WITH scoped_matches AS (
   FROM public_matches
   WHERE start_time >= {start_epoch}
     AND start_time < {end_epoch}
+    AND radiant_win IS NOT NULL
     AND avg_rank_tier >= {scope.avg_rank_tier_min}
     AND game_mode = {scope.game_mode}
     AND lobby_type = {scope.lobby_type}
@@ -322,11 +325,27 @@ def _fetch_pair_rows(
     rows: list[dict[str, Any]] = []
     start_epoch = scope.start_epoch
     chunk_index = 0
+    cache = os.getenv("DOTAGRAPH_INTERVAL_CACHE")
+    requested = False
+
+    def fetch():
+        nonlocal requested
+        if requested:
+            time.sleep(10)
+        requested = True
+        return _fetch_range(start_epoch, chunk_end, logger=logger, scope=scope)
 
     while start_epoch < end_epoch:
         chunk_index += 1
         chunk_end = min(start_epoch + QUERY_CHUNK_SECONDS, end_epoch)
-        chunk_rows = _fetch_range(start_epoch, chunk_end, logger=logger, scope=scope)
+        if cache and chunk_end <= end_epoch - 2 * DAY:
+            chunk_rows = settled_rows(
+                Path(cache) / scope.patch, patch=scope.patch,
+                query=_pair_query(start_epoch, chunk_end, scope),
+                now=end_epoch, fetch=fetch, logger=logger,
+            )
+        else:
+            chunk_rows = fetch()
         rows.extend(chunk_rows)
         log_event(
             logger,
@@ -336,8 +355,6 @@ def _fetch_pair_rows(
             totalRows=len(rows),
         )
         start_epoch = chunk_end
-        if start_epoch < end_epoch:
-            time.sleep(10)
 
     return rows
 
@@ -644,9 +661,9 @@ def collect_stratz_history(
     if recent:
         if previous is not None:
             raise ValueError("A recent interval cannot advance a historical checkpoint.")
-        # Revisit a settled three-hour cohort rather than yesterday's first minutes.
-        start_epoch = max(start_epoch, end_epoch // 10800 * 10800 - 10800)
-        limit = min(limit, 240)
+        # Indexing can take hours. Sample a settled three-hour interval,
+        # clipped to the current patch and still inside the 36-hour freshness rule.
+        start_epoch = max(start_epoch, end_epoch // 10800 * 10800 - 18 * 3600)
     # The scan frontier can advance over explicitly recorded unresolved cohorts.
     # No unresolved historical cohort is ever described as a complete sample.
     queued = [list(row) for row in (previous.get("pendingSeconds", []) if previous else [])]
@@ -1376,6 +1393,8 @@ def main() -> None:
         )
         if confirmed != scope:
             raise RuntimeError("Patch changed during generation; discard mixed snapshot and retry.")
+        if not payload.get("relationships"):
+            raise RuntimeError("No reliable matchups yet. Retain the previous snapshot and retry.")
         output_path.parent.mkdir(parents=True, exist_ok=True)
         temporary = output_path.with_suffix(".json.tmp")
         temporary.write_text(

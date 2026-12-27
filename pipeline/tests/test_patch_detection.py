@@ -60,6 +60,23 @@ class PatchDetectionTests(unittest.TestCase):
                 main()
             self.assertEqual(output.read_text(), "unchanged")
 
+    def test_insufficient_matches_after_patch_preserve_last_good_file(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from dotagraph_pipeline.generate_current_bundle import main
+        mod = "dotagraph_pipeline.generate_current_bundle"
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "snapshot.json"
+            output.write_text("unchanged")
+            with (patch("sys.argv", ["generate", "--output", str(output)]),
+                  patch(f"{mod}._request_json"),
+                  patch(f"{mod}.resolve_release_scope", return_value=self.resolve([self.new])),
+                  patch(f"{mod}.generate", return_value={"relationships": []}),
+                  patch(f"{mod}.configure_logging"),
+                  self.assertRaisesRegex(RuntimeError, "No reliable matchups")):
+                main()
+            self.assertEqual(output.read_text(), "unchanged")
+
     def test_rejects_bad_metadata(self):
         for rows in ([], {}, [self.old, self.old],
                      [dict(self.old, date="2026-11-18T21:28:07")],

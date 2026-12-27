@@ -71,6 +71,17 @@ class CurrentBundleTests(unittest.TestCase):
             120.0,
         )
 
+    def test_transient_invalid_json_retries_without_logging_response(self):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status = 200
+        response.read.side_effect = [b"<html>transient gateway page", b'{"ok": true}']
+        with (patch("dotagraph_pipeline.generate_current_bundle.urlopen", return_value=response),
+              patch("dotagraph_pipeline.generate_current_bundle.time.sleep") as sleep):
+            self.assertEqual(_request_json("https://example.test", logger=logging.getLogger("test"),
+                                           attempts=2), {"ok": True})
+        sleep.assert_called_once()
+
     def test_request_json_waits_for_provider_retry_hint(self) -> None:
         url = "https://api.opendota.com/api/explorer"
         error = HTTPError(
@@ -375,6 +386,37 @@ class CurrentBundleTests(unittest.TestCase):
                 "immortal_radiant_wins": 425,
             },
         ]
+
+    def test_new_patch_and_new_hero_without_any_matches(self):
+        from dataclasses import replace
+        from shutil import copytree
+        root = Path(__file__).resolve().parents[2]
+        new_scope = replace(FIXTURE_SCOPE, patch="7.43", start_iso="2026-12-25T00:00:00Z",
+                            start_epoch=1798156800)
+        with TemporaryDirectory() as temp:
+            repo = Path(temp)
+            catalog = repo / "src/data/heroCatalog.json"
+            catalog.parent.mkdir(parents=True)
+            heroes = json.loads((root / "src/data/heroCatalog.json").read_text())
+            catalog.write_text(json.dumps(heroes + [{"name": "New Hero", "slug": "new_hero"}]))
+            copytree(root / "pipeline/data", repo / "pipeline/data")
+            path = repo / "pipeline/data/opendota_hero_ids.json"
+            mapping = json.loads(path.read_text())
+            mapping["heroes"]["999999"] = "new_hero"
+            path.write_text(json.dumps(mapping))
+            prior = {"patch": "7.42a", "stratzImmortalHistory": {"patch": "7.42a"}}
+            with (patch("dotagraph_pipeline.generate_current_bundle.read_previous_bundle", return_value=prior),
+                  patch("dotagraph_pipeline.generate_current_bundle._fetch_pair_rows",
+                        return_value=self.production_pair_rows())):
+                payload = generate(repo, now=datetime(2026, 12, 26, tzinfo=timezone.utc),
+                                   scope=new_scope, logger=configure_logging())
+        self.assertEqual(payload["patch"], "7.43")
+        self.assertEqual(len(payload["positions"]), len(heroes) + 1)
+        self.assertIsNone(payload["heroStats"]["new_hero"])
+        self.assertNotIn("stratzImmortalHistory", payload)
+        self.assertIn("new_hero", payload["layoutMetrics"]["heroesWithoutLayoutEvidence"])
+        self.assertGreaterEqual(payload["layoutMetrics"]["minimumNodeDistance"], 67)
+        self.assertLessEqual(payload["layoutMetrics"]["maxNearestNodeDistance"], 96)
 
     def test_generate_emits_production_contract(self) -> None:
         repo_root = Path(__file__).resolve().parents[2]
