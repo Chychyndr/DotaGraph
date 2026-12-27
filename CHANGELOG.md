@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Restore audited builds and publish the verified December 27 matchup snapshot.
+
 - Start hero search by typing outside the search field.
 
 - Continue Immortal discovery past unresolved whole-second cohorts, retry them separately, report progress, and retain only correctly scoped evidence.
