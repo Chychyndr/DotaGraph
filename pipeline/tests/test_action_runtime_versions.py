@@ -11,6 +11,8 @@ MINIMUM_NODE24_MAJORS = {
     "actions/setup-node": 7,
     "actions/setup-python": 7,
     "actions/cache": 6,
+    "actions/cache/restore": 6,
+    "actions/cache/save": 6,
     "actions/upload-artifact": 7,
     "actions/configure-pages": 6,
     "actions/upload-pages-artifact": 5,
@@ -19,7 +21,7 @@ MINIMUM_NODE24_MAJORS = {
 }
 
 USES_PATTERN = re.compile(
-    r"uses:\s*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([a-f0-9]{40}) +# v(\d+)"
+    r"uses:\s*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)@([a-f0-9]{40}) +# v(\d+)"
 )
 
 

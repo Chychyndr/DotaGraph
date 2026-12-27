@@ -65,6 +65,24 @@ class WorkflowSynchronizationTests(unittest.TestCase):
         self.assertIn("python -m unittest discover -s pipeline/tests -v", validation)
         self.assertNotIn("DOTAGRAPH_SKIP_SNAPSHOT_TEST", validation)
 
+    def test_lockfile_repair_is_bounded_and_uses_the_same_ci_gate(self):
+        repair = (REPO_ROOT / "scripts/check-refresh-dependencies.sh").read_text()
+        self.assertIn("npm audit fix --package-lock-only --ignore-scripts", repair)
+        self.assertNotIn("--force", repair)
+        self.assertIn("git diff --exit-code -- package.json", repair)
+        self.assertIn("npm ci --dry-run --ignore-scripts", repair)
+        self.assertIn("https://registry.npmjs.org", repair)
+        self.assertLess(self.update.index("check-refresh-dependencies.sh"), self.update.index("Generate current matchup"))
+        self.assertLess(self.update.index("git add package-lock.json"), self.update.index("gh run watch"))
+        self.assertNotIn("git add package.json", self.update)
+
+    def test_only_validated_refreshes_can_open_a_pr(self):
+        self.assertLess(self.update.index('gh run watch "$RUN_ID"'), self.update.index("gh pr create"))
+        self.assertLess(self.update.index("--check-scope"), self.update.index("gh pr create"))
+        self.assertIn("steps.merge.outputs.pr_url", self.update)
+        self.assertIn('gh pr close "$PR_URL"', self.update)
+        self.assertIn("DOTAGRAPH_INTERVAL_CACHE: artifacts/opendota", self.update)
+
     def test_refresh_ci_and_merge_are_pinned_to_the_published_sha(self) -> None:
         self.assertIn('echo "sha=$(git rev-parse HEAD)"', self.update)
         self.assertIn("REFRESH_SHA: ${{ steps.publish.outputs.sha }}", self.update)

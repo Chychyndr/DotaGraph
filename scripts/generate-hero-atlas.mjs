@@ -32,6 +32,7 @@ async function canReuseAtlas() {
     const atlas = await stat(atlasPath);
     return (
       manifest.signature === signature &&
+      manifest.missing?.length === 0 &&
       manifest.heroCount === heroes.length &&
       atlas.size === manifest.bytes &&
       atlas.size > 0
@@ -54,7 +55,6 @@ await mkdir(outputDir, { recursive: true });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function fetchPortrait(slug) {
-  if (!/^[a-z0-9_]+$/.test(slug)) throw new Error("Invalid portrait identifier");
   const url = `${SOURCE_ROOT}/${slug}.png`;
   let lastError;
 
@@ -71,7 +71,14 @@ async function fetchPortrait(slug) {
         throw new Error(`HTTP ${response.status} ${response.statusText}`);
       }
 
-      return Buffer.from(await response.arrayBuffer());
+      return await sharp(Buffer.from(await response.arrayBuffer()), { limitInputPixels: 4096 ** 2 })
+        .resize(CELL_SIZE, CELL_SIZE, {
+          fit: "cover",
+          position: "centre",
+          kernel: sharp.kernel.lanczos3
+        })
+        .png()
+        .toBuffer();
     } catch (error) {
       lastError = error;
       if (attempt < 4) await sleep(350 * attempt);
@@ -100,23 +107,37 @@ async function mapWithConcurrency(items, limit, worker) {
 
 console.log(`Building one local hero atlas from ${heroes.length} source portraits…`);
 
+const missing = [];
 const layers = await mapWithConcurrency(heroes, 12, async (hero, index) => {
-  const input = await fetchPortrait(hero.portrait ?? hero.slug);
-  const square = await sharp(input)
-    .resize(CELL_SIZE, CELL_SIZE, {
-      fit: "cover",
-      position: "centre",
-      kernel: sharp.kernel.lanczos3
-    })
-    .png()
-    .toBuffer();
-
+  const slug = hero.portrait ?? hero.slug;
+  if (!/^[a-z0-9_]+$/.test(slug)) throw new Error("Invalid portrait identifier");
+  let square;
+  try {
+    square = await fetchPortrait(slug);
+  } catch {
+    // A newly released hero can precede its artwork on the CDN.
+    missing.push(hero.slug);
+    const label = hero.name.replace(/[^a-z0-9]/gi, "").slice(0, 2).toUpperCase() || "?";
+    square = Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${CELL_SIZE}" height="${CELL_SIZE}">
+        <rect width="100%" height="100%" fill="#243342"/>
+        <text x="50%" y="62%" fill="#e1e8ef" text-anchor="middle" font-family="sans-serif" font-size="34">${label}</text>
+      </svg>`
+    );
+  }
   return {
     input: square,
     left: (index % COLUMNS) * CELL_SIZE,
     top: Math.floor(index / COLUMNS) * CELL_SIZE
   };
 });
+
+if (missing.length > Math.ceil(heroes.length * 0.05)) {
+  throw new Error("Portrait service unavailable for too many heroes. Retain the previous deployment.");
+}
+if (missing.length) {
+  console.warn("Temporary portrait initials, retry on next build:", missing.sort().join(", "));
+}
 
 await sharp({
   create: {
@@ -145,6 +166,7 @@ if (atlas.size > MAX_BYTES) {
 
 const manifest = {
   signature,
+  missing,
   heroCount: heroes.length,
   columns: COLUMNS,
   rows,

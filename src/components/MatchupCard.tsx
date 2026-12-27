@@ -199,7 +199,9 @@ export function MatchupCard({
                 </dl>
                 <p className="population-evidence-note">
                   {observation.provider === "STRATZ" && observation.scope.rankScope === "immortal"
-                    ? "Accumulated sample for this patch. "
+                    ? observation.provenance.queryScope.startsWith("recent OpenDota")
+                      ? "Recent sample for this patch. "
+                      : "Accumulated sample for this patch. "
                     : ""}
                   Separate population; excluded from the {scope.rankLabel} headline
                   and cross-source consensus.

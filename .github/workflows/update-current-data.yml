@@ -2,7 +2,7 @@ name: Update current matchup data
 
 on:
   schedule:
-    - cron: "17 3,15 * * *"
+    - cron: "17 3,9,15,21 * * *"
   workflow_dispatch:
   push:
     branches:
@@ -27,7 +27,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -47,6 +47,13 @@ jobs:
         with:
           enable-cache: true
 
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+
+      - name: Check dependency audit before consuming provider quotas
+        run: bash scripts/check-refresh-dependencies.sh
+
       - name: Run pipeline code tests before generation
         shell: bash
         env:
@@ -61,8 +68,15 @@ jobs:
       - name: Synchronize approved hero roster
         run: uv run --locked --project pipeline python -m dotagraph_pipeline.sync_hero_roster
 
+      - name: Restore settled OpenDota intervals
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: artifacts/opendota
+          key: opendota-intervals-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: opendota-intervals-
+
       - name: Reuse STRATZ request budget and verified pair counts
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: artifacts/stratz
           key: stratz-ledger-v1-${{ github.run_id }}-${{ github.run_attempt }}
@@ -70,6 +84,7 @@ jobs:
       - name: Generate current matchup bundle
         shell: bash
         env:
+          DOTAGRAPH_INTERVAL_CACHE: artifacts/opendota
           OPENDOTA_API_KEY: ${{ secrets.OPENDOTA_API_KEY }}
           STRATZ_API_TOKEN: ${{ secrets.STRATZ_API_TOKEN }}
         run: |
@@ -80,6 +95,20 @@ jobs:
             --output public/data/current-matchups.json \
             --verbose \
             2>&1 | tee artifacts/pipeline/current-data.log
+
+      - name: Persist settled days even when later checks fail
+        if: always() && hashFiles('artifacts/opendota/**/*.gz') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: artifacts/opendota
+          key: opendota-intervals-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Persist the request budget even when later checks fail
+        if: always() && hashFiles('artifacts/stratz/requests.sqlite') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: artifacts/stratz
+          key: stratz-ledger-v1-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Confirm hero roster did not change during generation
         run: uv run --locked --project pipeline python -m dotagraph_pipeline.sync_hero_roster --check
@@ -138,7 +167,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Publish generated data branch and pull request
+      - name: Publish generated data branch
         id: publish
         shell: bash
         env:
@@ -149,7 +178,7 @@ jobs:
             exit 1
           fi
           if git ls-files --error-unmatch public/data/current-matchups.json >/dev/null 2>&1 \
-            && git diff --quiet -- public/data/current-matchups.json src/data/heroCatalog.json pipeline/data/opendota_hero_ids.json; then
+            && git diff --quiet -- package-lock.json public/data/current-matchups.json src/data/heroCatalog.json pipeline/data/opendota_hero_ids.json; then
             echo "Current matchup bundle is unchanged."
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -166,21 +195,18 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "$REFRESH_BRANCH"
-          git add public/data/current-matchups.json src/data/heroCatalog.json pipeline/data/opendota_hero_ids.json
-          git commit -m "data: refresh current ${PATCH} matchups"
+          git add package-lock.json public/data/current-matchups.json src/data/heroCatalog.json pipeline/data/opendota_hero_ids.json
+          TITLE="data: refresh current ${PATCH} matchups"
+          if ! git diff --cached --quiet -- package-lock.json; then
+            TITLE="$TITLE and repair npm advisories"
+          fi
+          git commit -m "$TITLE"
           git push origin "HEAD:$REFRESH_BRANCH"
 
-          PR_URL="$(gh pr create \
-            --repo "$GITHUB_REPOSITORY" \
-            --base main \
-            --head "$REFRESH_BRANCH" \
-            --title "data: refresh current ${PATCH} matchups" \
-            --body "Automated current-patch data refresh from workflow run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}. The generated branch is validated by CI before this pull request is merged.")"
-
+          echo "title=$TITLE" >> "$GITHUB_OUTPUT"
           echo "changed=true" >> "$GITHUB_OUTPUT"
           echo "branch=$REFRESH_BRANCH" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          echo "pr_url=$PR_URL" >> "$GITHUB_OUTPUT"
 
       - name: Validate generated data branch with CI
         if: steps.publish.outputs.changed == 'true'
@@ -222,17 +248,29 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_URL: ${{ steps.publish.outputs.pr_url }}
+          REFRESH_BRANCH: ${{ steps.publish.outputs.branch }}
+          TITLE: ${{ steps.publish.outputs.title }}
           REFRESH_SHA: ${{ steps.publish.outputs.sha }}
         run: |
           SOURCE_SHA="${{ steps.source.outputs.sha }}"
           if [ -z "$SOURCE_SHA" ] || [ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$SOURCE_SHA" ]; then
-            echo "main moved during data CI. Closing the superseded data PR." >&2
-            gh pr close "$PR_URL" --repo "$GITHUB_REPOSITORY"
+            echo "main moved during data CI. Discarding the superseded snapshot." >&2
             exit 1
           fi
           uv run --locked --project pipeline python -m dotagraph_pipeline.sync_hero_roster --check
           uv run --locked --project pipeline python -m dotagraph_pipeline.generate_current_bundle --check-scope
+          test "$(git ls-remote origin "refs/heads/$REFRESH_BRANCH" | cut -f1)" = "$REFRESH_SHA"
+          PR_URL="$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$REFRESH_BRANCH" \
+            --title "$TITLE" \
+            --body "Generated and validated by ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}.")"
+          echo "pr_url=$PR_URL" >> "$GITHUB_OUTPUT"
+          # GitHub may still be computing mergeability just after PR creation.
+          for attempt in {1..10}; do
+            status="$(gh pr view "$PR_URL" --json mergeable --jq .mergeable)"
+            if [ "$status" != UNKNOWN ]; then break; fi
+            sleep 2
+          done
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$SOURCE_SHA"
           gh pr merge "$PR_URL" \
             --repo "$GITHUB_REPOSITORY" \
             --merge \
@@ -257,6 +295,22 @@ jobs:
           fi
 
           echo "sha=$MERGE_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Retire an unpublished refresh
+        if: (failure() || cancelled()) && steps.publish.outputs.changed == 'true' && !steps.merge.outputs.sha
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ steps.merge.outputs.pr_url }}
+          REFRESH_BRANCH: ${{ steps.publish.outputs.branch }}
+          REFRESH_SHA: ${{ steps.publish.outputs.sha }}
+        run: |
+          test "$REFRESH_BRANCH" = "automation/current-data-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          test "$(git ls-remote origin "refs/heads/$REFRESH_BRANCH" | cut -f1)" = "$REFRESH_SHA" || exit 0
+          if [ -n "$PR_URL" ]; then
+            state="$(gh pr view "$PR_URL" --json state --jq .state)"
+            if [ "$state" = OPEN ]; then gh pr close "$PR_URL"; fi
+          fi
 
       - name: Resolve deployment target
         id: target

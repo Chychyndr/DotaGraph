@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Attempt compatible security fixes within declared npm ranges before collection. Require full CI before merging any lockfile repair.
+
+- Check for data updates every six hours, reuse settled OpenDota intervals and verify more recent STRATZ candidates.
+- Compare both OpenDota rosters, retry missing portraits and validate generated branches before opening data PRs.
+
 - Restore audited builds and publish the verified December 27 matchup snapshot.
 
 - Start hero search by typing outside the search field.

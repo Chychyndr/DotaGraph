@@ -1,6 +1,7 @@
 import unittest
+from unittest.mock import Mock, patch
 
-from dotagraph_pipeline.sync_hero_roster import synchronize
+from dotagraph_pipeline.sync_hero_roster import live_registry, synchronize
 
 
 def hero(hero_id, slug, display):
@@ -12,6 +13,27 @@ class HeroRosterTests(unittest.TestCase):
         self.catalog = [{"slug": "axe", "name": "Axe"}]
         self.mapping = {"heroes": {"2": "axe"}, "capturedAt": "2026-09-19"}
         self.registry = {"2": hero(2, "axe", "Axe")}
+
+    def test_hosted_roster_fills_registry_lag_and_preserves_metadata(self):
+        axe = self.registry["2"]
+        new = hero(188, "new_hero", "New Hero")
+        with patch("dotagraph_pipeline.sync_hero_roster._request_json",
+                   side_effect=[{"2": dict(axe, aliases=["Mogul"])}, [axe, new]]):
+            catalog, mapping = synchronize(self.catalog, self.mapping, live_registry(Mock()))
+        self.assertEqual(catalog[0]["aliases"], ["Mogul"])
+        self.assertEqual(mapping["heroes"]["188"], "new_hero")
+
+    def test_each_roster_can_survive_a_transport_failure(self):
+        for responses in ([RuntimeError(), list(self.registry.values())],
+                          [self.registry, RuntimeError()]):
+            with patch("dotagraph_pipeline.sync_hero_roster._request_json", side_effect=responses):
+                self.assertEqual(live_registry(Mock()), self.registry)
+
+    def test_conflicting_registries_cannot_reassign_ids(self):
+        for rows in ([hero(2, "other", "Other")], [self.registry["2"]] * 2):
+            with patch("dotagraph_pipeline.sync_hero_roster._request_json", side_effect=[self.registry, rows]):
+                with self.assertRaises(ValueError):
+                    live_registry(Mock())
 
     def test_append_and_preserve_existing_identity(self):
         registry = {**self.registry, "150": hero(150, "bex", "Bex")}

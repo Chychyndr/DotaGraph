@@ -81,6 +81,39 @@ def synchronize(catalog: list, mapping: dict, registry: object) -> tuple[list, d
     return updated_catalog, updated_map
 
 
+def live_registry(logger) -> dict:
+    """Combine the two OpenDota releases without replacing richer constants."""
+    try:
+        constants = _request_json(REGISTRY_URL, logger=logger, attempts=3)
+    except RuntimeError:
+        logger.warning("Hero constants unavailable, checking the hosted roster")
+        constants = {}
+    if not isinstance(constants, dict):
+        raise ValueError("Invalid OpenDota hero constants")
+    try:
+        hosted = _request_json("https://api.opendota.com/api/heroes", logger=logger, attempts=2)
+    except RuntimeError:
+        if not constants:
+            raise
+        logger.warning("Hosted roster unavailable, using hero constants")
+        return constants
+    if not isinstance(hosted, list) or not hosted:
+        raise ValueError("Invalid hosted OpenDota roster")
+    result = dict(constants)
+    seen = set()
+    for hero in hosted:
+        if not isinstance(hero, dict) or type(hero.get("id")) is not int:
+            raise ValueError("Malformed hosted OpenDota identity")
+        key = str(hero["id"])
+        if key in seen or (key in result and (
+            not isinstance(result[key], dict) or result[key].get("name") != hero.get("name")
+        )):
+            raise ValueError(f"Conflicting hosted hero identity: {key}")
+        seen.add(key)
+        result.setdefault(key, hero)
+    return result
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Fail if the roster changed")
@@ -90,7 +123,7 @@ def main() -> None:
     mapping_path = root / "pipeline/data/opendota_hero_ids.json"
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
     mapping = json.loads(mapping_path.read_text(encoding="utf-8"))
-    registry = _request_json(REGISTRY_URL, logger=configure_logging(), attempts=3)
+    registry = live_registry(configure_logging())
     updated_catalog, updated_map = synchronize(catalog, mapping, registry)
     if updated_catalog == catalog:
         print(f"Hero roster is current ({len(catalog)} heroes)")
